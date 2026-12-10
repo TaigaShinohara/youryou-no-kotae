@@ -1,0 +1,376 @@
+package com.taigashinohara.youryounokotae
+
+/** Backup state, three values (user decision 2026-12-01). Never fake a
+ *  "none" we cannot verify: anything not positively confirmed is UNKNOWN. */
+enum class BackupStatus(val label: String) {
+    CONFIRMED("バックアップあり"),
+    NONE("バックアップなし"),
+    UNKNOWN("バックアップ不明");
+
+    /** UNKNOWN is treated on the safe side (same as NONE) in the confirm sheet. */
+    val requiresCheck: Boolean get() = this != CONFIRMED
+}
+
+enum class CandidateCategory(val label: String, val hasBackupConcept: Boolean) {
+    INSTALLER("インストーラ", false),
+    SCREENSHOT("スクショ", false),
+    OLD_DOWNLOAD("古いダウンロード", false),
+    LARGE_VIDEO("大容量動画", true),
+    LARGE_PHOTO("大きな写真", true),
+    DUPLICATE("重複の可能性", true),
+    // The wide scan's kinds (v0.13): non-media files that only
+    // become visible with the opt-in all-files access. None of
+    // them is in the stage-A list in [Candidate.tier], so all
+    // three are stage B — unknown files are decided one by one,
+    // never by omakase (concept v3's B includes 大きな古いファイル).
+    DOCUMENT("書類", false),
+    ARCHIVE("圧縮ファイル", false),
+    OTHER_FILE("その他のファイル", false),
+}
+
+/**
+ * Safety stage (concept v3, MacSouji-style A/B/C).
+ * A = fine in principle, may be an omakase target.
+ * B = decide one by one on the Detail screen only.
+ * C = never touch: system areas and ranges outside the granted
+ * permissions. C never materializes as a [Candidate] at all — the
+ * repository only ever sees the permitted, visible range, and that
+ * boundary IS the C implementation (concept v3, principle 5: the
+ * blacklist is fixed in code and cannot be lifted by settings).
+ */
+enum class Tier(val chipLabel: String) {
+    A("A・おまかせ対象"),
+    B("B・1件ずつ確認"),
+}
+
+data class Candidate(
+    val uriString: String,
+    val name: String,
+    val category: CandidateCategory,
+    val sizeBytes: Long,
+    val dateAddedSec: Long,
+    val backup: BackupStatus,
+    val reason: String,
+    /** Video length in milliseconds (v0.11), shown with the large
+     *  preview — playback itself stays with the OS apps. 0 for
+     *  non-videos and whenever MediaStore did not report one. */
+    val durationMs: Long = 0L,
+    /** Content verified identical to another copy by hash (v0.12,
+     *  competitor gap F1). Only ever set by DuplicateLogic after a
+     *  real hash comparison; unverifiable items stay false and keep
+     *  the honest 「中身は未確認」 wording. */
+    val dupVerified: Boolean = false,
+    /** This item is the "original" of a verified duplicate set
+     *  (v0.12, gap C1): the copy that stays. An original is never a
+     *  trash target — its card offers no trash pick and its preview
+     *  no trash action. */
+    val isDupOriginal: Boolean = false,
+    /** A verified copy of this item sits in the escape
+     *  destination the user picked (v0.17, 「SSDへ逃がす」). Set
+     *  only from the app's own escape records (EscapeRecords),
+     *  whose verification — size + SHA-256 read back from the
+     *  destination — happened at escape time; never inferred from
+     *  a name or a hope. It does not move the item's stage and
+     *  never makes it an omakase target; it retires the confirm
+     *  sheet's no-backup warning for this item, whose premise
+     *  (no copy anywhere) is no longer true. */
+    val escapedVerified: Boolean = false,
+) {
+    /**
+     * Ordering tier inside a list (kept from concept v2): safer / easier
+     * to decide first, size descending inside a tier, so the riskiest
+     * item is never structurally pushed to the top just for being big.
+     * 0 = backup confirmed; 1 = easy-to-decide kinds (screenshot /
+     * duplicate); 2 = everything else (backup unknown or none).
+     */
+    val safetyTier: Int
+        get() = when {
+            backup == BackupStatus.CONFIRMED -> 0
+            category == CandidateCategory.SCREENSHOT ||
+                category == CandidateCategory.DUPLICATE -> 1
+            else -> 2
+        }
+
+    /**
+     * Concept-v3 stage. A covers the kinds that are fine in principle:
+     * installers, screenshots and old downloads — kinds with no backup
+     * concept. Everything else is B: photos and videos (whatever their
+     * backup state), duplicates whose contents are unverified, and —
+     * as a hard override — anything positively known to have NO backup,
+     * whatever its kind.
+     */
+    val tier: Tier
+        get() = when {
+            backup == BackupStatus.NONE -> Tier.B
+            category == CandidateCategory.INSTALLER ||
+                category == CandidateCategory.SCREENSHOT ||
+                category == CandidateCategory.OLD_DOWNLOAD -> Tier.A
+            else -> Tier.B
+        }
+
+    /**
+     * May omakase move this item without a per-item decision?
+     * Definition (concept v3): stage A AND the backup condition holds.
+     * Kinds with no backup concept (installers etc.) satisfy the
+     * condition by being stage A. Media kinds are stage B by
+     * definition, so photos/videos are never omakase targets — the
+     * backup clause below is a second, defensive gate in case a kind
+     * ever changes stage.
+     */
+    val isOmakaseSafe: Boolean
+        get() = tier == Tier.A &&
+            (!category.hasBackupConcept || backup == BackupStatus.CONFIRMED)
+}
+
+/**
+ * How a Detail category list is ordered (v0.12, competitor gap U1:
+ * sorting is basic equipment in every competitor; this app had a
+ * fixed order only). DEFAULT is the long-standing order — safety
+ * tier first, then size — and the alternatives change only the
+ * order, never what is shown or how much of it.
+ */
+enum class DetailSort(val label: String) {
+    DEFAULT("標準の順"),
+    SIZE_DESC("大きい順"),
+    OLD_FIRST("古い順"),
+}
+
+object CandidateLogic {
+
+    /** List ordering: safety tier first, then size descending, then name.
+     *  Used for every candidate list on the Detail screen. */
+    val detailOrder: Comparator<Candidate> =
+        compareBy<Candidate> { it.safetyTier }
+            .thenByDescending { it.sizeBytes }
+            .thenBy { it.name }
+
+    fun byCategory(all: List<Candidate>): Map<CandidateCategory, List<Candidate>> =
+        all.groupBy { it.category }
+            .mapValues { (_, v) -> v.sortedWith(detailOrder) }
+
+    /** [items] in the order [sort] asks for. DEFAULT is exactly
+     *  [detailOrder]; the others are single-key orders with the
+     *  name as a stable tie-break. */
+    fun sortedFor(sort: DetailSort, items: List<Candidate>): List<Candidate> = when (sort) {
+        DetailSort.DEFAULT -> items.sortedWith(detailOrder)
+        DetailSort.SIZE_DESC -> items.sortedWith(
+            compareByDescending<Candidate> { it.sizeBytes }.thenBy { it.name }
+        )
+        DetailSort.OLD_FIRST -> items.sortedWith(
+            compareBy<Candidate> { it.dateAddedSec }.thenBy { it.name }
+        )
+    }
+
+    /** [byCategory] with a caller-chosen order inside each category.
+     *  The category set and the category rows' own order never
+     *  change — sorting lives inside a category's list, where the
+     *  picking happens (v0.12; recorded in docs/FIX_v0.12.md). */
+    fun byCategory(
+        all: List<Candidate>, sort: DetailSort,
+    ): Map<CandidateCategory, List<Candidate>> =
+        all.groupBy { it.category }
+            .mapValues { (_, v) -> sortedFor(sort, v) }
+
+    /**
+     * The omakase target set: individually identified items (stable
+     * URIs — never a pattern sweep) that are omakase-safe and not
+     * marked "keep". B-stage items are never included, whatever their
+     * backup state. Sorted biggest first for the confirm sheet total.
+     */
+    fun omakaseTargets(all: List<Candidate>, keptUris: Set<String>): List<Candidate> =
+        all.filter { it.uriString !in keptUris && it.isOmakaseSafe }
+            .sortedWith(compareByDescending<Candidate> { it.sizeBytes }.thenBy { it.name })
+
+    /**
+     * One row of the omakase sheet's content list (v0.7): everything
+     * the row renders — thumbnail source URI, name, size, kind — in a
+     * plain value the adapter and the tests can both read.
+     */
+    data class OmakaseRow(
+        val uriString: String,
+        val name: String,
+        val sizeBytes: Long,
+        val category: CandidateCategory,
+    )
+
+    /**
+     * The content list's data: EVERY omakase target becomes a row,
+     * 1:1 and in the same order — no sampling, no cap. With 400+
+     * targets the sheet must still let the user scroll through all
+     * of them and check the actual items (user feedback 2026-12-02:
+     * the OS trash dialog shows only two thumbnails and "他421件",
+     * so the check has to happen here, before that dialog).
+     */
+    fun omakaseRows(targets: List<Candidate>): List<OmakaseRow> =
+        targets.map { OmakaseRow(it.uriString, it.name, it.sizeBytes, it.category) }
+
+    /** Items still awaiting a decision (not marked "keep"). The Detail
+     *  category rows and their counts are built from these only, so a
+     *  kept item never inflates a category count (UX-05). */
+    fun activeItems(all: List<Candidate>, keptUris: Set<String>): List<Candidate> =
+        all.filter { it.uriString !in keptUris }
+
+    /** Items the user decided to keep. They live in their own list at
+     *  the end of Detail, visibly marked, instead of silently
+     *  reappearing among undecided candidates (UX-05). */
+    fun keptItems(all: List<Candidate>, keptUris: Set<String>): List<Candidate> =
+        all.filter { it.uriString in keptUris }
+
+    /** The stage chip's text. A kept item is no longer an omakase
+     *  target, so its chip must not keep saying so (UX-12): it reads
+     *  「残した」 instead. */
+    fun tierChipText(c: Candidate, isKept: Boolean): String =
+        if (isKept) "残した" else c.tier.chipLabel
+
+    /** The chip text a card actually shows (v0.12): a kept item
+     *  reads 「残した」 (UX-12, unchanged); the original of a
+     *  verified duplicate set reads 「原本」 — it is the side that
+     *  stays, never a trash target, so neither stage label fits it;
+     *  everything else reads its stage label via [tierChipText]. */
+    fun stageChipText(c: Candidate, isKept: Boolean): String = when {
+        isKept -> tierChipText(c, isKept)
+        c.isDupOriginal -> "原本"
+        else -> tierChipText(c, isKept)
+    }
+
+    /** The spoken name of the status chip (v0.14, meaningful audit
+     *  L6): the chip in the stage slot is a STATUS chip. For most
+     *  items it names the stage, but a verified duplicate's original
+     *  carries a ROLE （残す側), not a third stage, and a kept item a
+     *  decision state. The visible text is unchanged — only the
+     *  accessible name stops calling a role a stage. */
+    fun statusChipDescription(c: Candidate, isKept: Boolean): String = when {
+        isKept -> "状態：残した"
+        c.isDupOriginal -> "役割：原本（残す側）"
+        else -> "段階：${c.tier.chipLabel}"
+    }
+
+    /** The kind chip's label (v0.14, meaningful audit L3): a
+     *  duplicate whose contents were hash-verified no longer wears
+     *  the unverified era's name. Only the verified item itself
+     *  upgrades — an unverified duplicate keeps 「重複の可能性」. */
+    fun kindChipLabel(c: Candidate): String =
+        if (c.category == CandidateCategory.DUPLICATE && c.dupVerified) "重複（確認済み）"
+        else c.category.label
+
+    /** A category row's display label (v0.14, meaningful audit L3):
+     *  the duplicate category upgrades to 「重複（確認済み）」 only
+     *  when EVERY item in it is verified — a mixed set keeps the
+     *  honest unverified name rather than overclaiming. */
+    fun categoryLabel(cat: CandidateCategory, items: List<Candidate>): String =
+        if (cat == CandidateCategory.DUPLICATE && items.isNotEmpty() &&
+            items.all { it.dupVerified }
+        ) "重複（確認済み）" else cat.label
+
+    /** Whether the card shows a backup chip at all (v0.14,
+     *  meaningful audit L2): kinds with no backup concept
+     *  (screenshots, installers, the wide kinds) have nothing to
+     *  say about backup, and a 「バックアップ不明」 chip for them is
+     *  a frame of non-information occupying the chip row — worse,
+     *  next to a stage-A chip it asks "unknown, yet omakase may
+     *  take it?" A positively known state （あり／なし） is always
+     *  shown, whatever the kind: it drives the stage override. */
+    fun showsBackupChip(c: Candidate): Boolean =
+        c.category.hasBackupConcept || c.backup != BackupStatus.UNKNOWN
+
+    /**
+     * Why omakase has nothing to move, in one short line (UX-08).
+     * Called only when there ARE candidates but no omakase targets.
+     * - everything left is kept → the kept set is all that remains
+     * - everything undecided is a photo / video / duplicate → media is
+     *   never moved here (it waits on Detail, one by one)
+     * - otherwise (e.g. stage-A kinds forced to B by a positively
+     *   missing backup) → the plain fallback line
+     */
+    fun omakaseEmptyLine(all: List<Candidate>, keptUris: Set<String>): String {
+        val active = activeItems(all, keptUris)
+        if (active.isEmpty()) return "残したものだけが、残っているよ"
+        val mediaKinds = setOf(
+            CandidateCategory.LARGE_PHOTO,
+            CandidateCategory.LARGE_VIDEO,
+            CandidateCategory.DUPLICATE,
+        )
+        if (active.all { it.category in mediaKinds }) return "写真と動画は、ここでは動かさないよ"
+        return "おまかせで空けられるものは、今はないよ"
+    }
+
+    /**
+     * The Freed screen's cumulative counter (UX-01): "how much this
+     * app has moved to the trash", accumulated by the app itself every
+     * time a trash move (manual or omakase) is approved. It never
+     * claims to be space actually freed on the device — items still
+     * sit in the OS trash until the user empties it there.
+     */
+    fun newTrashedTotal(currentBytes: Long, justMovedBytes: Long): Long =
+        currentBytes + justMovedBytes.coerceAtLeast(0L)
+
+    /** Items that must be shown in the separate frame of the manual
+     *  confirm sheet (backup-based; the manual flow is unchanged).
+     *  Since v0.17 an item with a VERIFIED escape copy is not
+     *  risky: the frame's warning — "バックアップがありません" —
+     *  is false for it, and a warning whose premise is false is
+     *  noise that trains the user to ignore the true ones. The
+     *  copy's existence is the app's own verified record
+     *  (EscapeRecords), not a scan guess. safe() is the exact
+     *  complement, so every item is in exactly one of the two. */
+    fun risky(items: List<Candidate>): List<Candidate> =
+        items.filter { it.backup.requiresCheck && !it.escapedVerified }
+    fun safe(items: List<Candidate>): List<Candidate> =
+        items.filter { !it.backup.requiresCheck || it.escapedVerified }
+
+    /** The manual confirm action is allowed only when there is nothing
+     *  risky, or the user checked the warning, or the risky items were
+     *  excluded. */
+    fun canProceed(selected: List<Candidate>, warningChecked: Boolean, excludeRisky: Boolean): Boolean {
+        if (selected.isEmpty()) return false
+        if (excludeRisky) return safe(selected).isNotEmpty()
+        return risky(selected).isEmpty() || warningChecked
+    }
+
+    /** Video length for the large preview (v0.11): m:ss, or h:mm:ss
+     *  past an hour. Non-positive values render as empty — the
+     *  preview simply omits a length it does not know. */
+    fun formatDuration(durationMs: Long): String {
+        if (durationMs <= 0L) return ""
+        val totalSec = durationMs / 1000
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) String.format("%d:%02d:%02d", h, m, s)
+        else String.format("%d:%02d", m, s)
+    }
+
+    fun formatSize(bytes: Long): String = when {
+        bytes >= 1_000_000_000L -> String.format("%.1f GB", bytes / 1_000_000_000.0)
+        bytes >= 1_000_000L -> String.format("%.0f MB", bytes / 1_000_000.0)
+        bytes >= 1_000L -> String.format("%.0f KB", bytes / 1_000.0)
+        else -> "$bytes B"
+    }
+}
+
+/**
+ * The honest "visible range" line (UX-06). It names only the ranges
+ * the granted permissions actually cover: on API 33+ the media
+ * permissions alone do not promise other apps' downloads, so
+ * ダウンロード is claimed only when a permission that covers it
+ * (legacy storage) is in hand.
+ */
+object ScopeLogic {
+    fun textFor(
+        canSeeImages: Boolean,
+        canSeeVideos: Boolean,
+        canSeeDownloads: Boolean,
+        canSeeFiles: Boolean = false,
+    ): String {
+        val parts = mutableListOf<String>()
+        if (canSeeImages) parts += "写真"
+        if (canSeeVideos) parts += "動画"
+        if (canSeeDownloads) parts += "ダウンロード"
+        // The wide scan's range (v0.13): non-media files — documents,
+        // archives, other large files — visible only under the
+        // opt-in all-files access.
+        if (canSeeFiles) parts += "書類など"
+        return if (parts.isEmpty()) "見えている範囲：まだ許可がありません"
+        else "見えている範囲：" + parts.joinToString("・")
+    }
+}

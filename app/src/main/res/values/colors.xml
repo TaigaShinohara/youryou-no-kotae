@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  M3 semantic color roles (light), generated from the brand seed #00696E
+  (a calm teal: "tidy / clear", deliberately NOT the default Material purple
+  and NOT an alarm red — the concept forbids scaring the user).
+  Screens must reference roles via theme attributes (?attr/colorPrimary …),
+  never these literals directly. Dark values live in values-night/colors.xml.
+  If dynamic color is available (API 31+), DynamicColors overlays these
+  roles at runtime; this scheme is the fallback.
+-->
+<resources>
+    <color name="md_primary">#00696E</color>
+    <color name="md_on_primary">#FFFFFF</color>
+    <color name="md_primary_container">#9DF0F6</color>
+    <color name="md_on_primary_container">#001F22</color>
+
+    <color name="md_secondary">#4A6365</color>
+    <color name="md_on_secondary">#FFFFFF</color>
+    <color name="md_secondary_container">#CDE7E9</color>
+    <color name="md_on_secondary_container">#051F21</color>
+
+    <color name="md_tertiary">#4B607C</color>
+    <color name="md_on_tertiary">#FFFFFF</color>
+    <color name="md_tertiary_container">#D3E4FF</color>
+    <color name="md_on_tertiary_container">#041C35</color>
+
+    <color name="md_error">#BA1A1A</color>
+    <color name="md_on_error">#FFFFFF</color>
+    <color name="md_error_container">#FFDAD6</color>
+    <color name="md_on_error_container">#410002</color>
+
+    <color name="md_surface">#F4FAFA</color>
+    <color name="md_surface_dim">#D5DBDB</color>
+    <color name="md_surface_bright">#F4FAFA</color>
+    <color name="md_surface_container_lowest">#FFFFFF</color>
+    <color name="md_surface_container_low">#EEF4F4</color>
+    <color name="md_surface_container">#E8EFEF</color>
+    <color name="md_surface_container_high">#E2E9E9</color>
+    <color name="md_surface_container_highest">#DCE4E4</color>
+    <color name="md_on_surface">#161D1D</color>
+    <color name="md_on_surface_variant">#3F494A</color>
+    <color name="md_outline">#6F797A</color>
+    <color name="md_outline_variant">#BFC8C9</color>
+
+    <!--
+      Fixed accent colors (v0.15, user request "more color, easier to
+      read"). These are NOT theme roles and are deliberately NOT
+      overlaid by Dynamic Color: on the user's device the wallpaper
+      palette washed every role into one beige family, so the color
+      cues that distinguish one kind of file from another must live
+      outside the dynamic scheme. Each category gets one calm,
+      mid-tone hue; the pair (cat_* / cat_on_*) is contrast-checked
+      (white on the light values is 5.1:1 or better). Meaning never
+      rides on these colors alone — the kind label is always printed
+      on the chip, and the category dot always sits next to the
+      category name (DESIGN_A_M3.md, 色の性格「固定の差し色」).
+    -->
+    <color name="cat_installer">#00796B</color>
+    <color name="cat_on_installer">#FFFFFF</color>
+    <color name="cat_screenshot">#4527A0</color>
+    <color name="cat_on_screenshot">#FFFFFF</color>
+    <color name="cat_old_download">#5D4037</color>
+    <color name="cat_on_old_download">#FFFFFF</color>
+    <color name="cat_large_video">#AD1457</color>
+    <color name="cat_on_large_video">#FFFFFF</color>
+    <color name="cat_large_photo">#2E7D32</color>
+    <color name="cat_on_large_photo">#FFFFFF</color>
+    <color name="cat_duplicate">#283593</color>
+    <color name="cat_on_duplicate">#FFFFFF</color>
+    <color name="cat_document">#1565C0</color>
+    <color name="cat_on_document">#FFFFFF</color>
+    <color name="cat_archive">#6A1B9A</color>
+    <color name="cat_on_archive">#FFFFFF</color>
+    <color name="cat_other_file">#455A64</color>
+    <color name="cat_on_other_file">#FFFFFF</color>
+
+    <!--
+      The companion's body color (v0.15): the seed scheme's
+      primaryContainer values, pinned as a resource. The character
+      keeps its own color whatever the wallpaper says — it is the
+      app's one fixed identity color. Lines/face keep the
+      onPrimaryContainer role, which the pairs above were checked
+      against (13.3:1 light / 7.2:1 dark).
+    -->
+    <color name="character_body">#9DF0F6</color>
+
+    <color name="md_inverse_surface">#2B3232</color>
+    <color name="md_inverse_on_surface">#ECF2F2</color>
+    <color name="md_inverse_primary">#7ED4DA</color>
+    <color name="md_scrim">#000000</color>
+</resources>

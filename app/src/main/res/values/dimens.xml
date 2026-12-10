@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spacing / shape tokens: 4dp grid (M3 spacing-and-layout reference). -->
+<resources>
+    <dimen name="spacing_4">4dp</dimen>
+    <dimen name="spacing_8">8dp</dimen>
+    <dimen name="spacing_12">12dp</dimen>
+    <dimen name="spacing_16">16dp</dimen>
+    <dimen name="spacing_24">24dp</dimen>
+
+    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="card_padding">16dp</dimen>
+    <dimen name="card_spacing">12dp</dimen>
+    <dimen name="list_row_min_height">56dp</dimen>
+    <dimen name="min_touch_target">48dp</dimen>
+    <dimen name="top_app_bar_height">64dp</dimen>
+
+    <!-- Shape scale: small = chips, medium = cards, large = sheets.
+         Not everything is fully rounded (M3 shape rules). -->
+    <dimen name="radius_small">8dp</dimen>
+    <dimen name="radius_medium">12dp</dimen>
+    <dimen name="radius_large">16dp</dimen>
+    <dimen name="radius_sheet_top">28dp</dimen>
+</resources>

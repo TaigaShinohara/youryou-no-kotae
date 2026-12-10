@@ -1,0 +1,22 @@
+#!/bin/bash
+# YouryouNoKotae build helper for this VM (same conventions as tenki-no-kotae):
+# local mirror + IPv4 + in-process Gradle 8.9, serialized via with-build-lock.sh.
+set -e
+cd "$(dirname "$0")"
+export YOURYOU_LOCAL_MIRROR=1
+export JAVA_HOME=~/workspace/tools/jdk21
+export ANDROID_HOME=~/workspace/tools/android-sdk
+export GRADLE_USER_HOME=~/workspace/tools/gradle-home
+export GRADLE_OPTS="-Xmx768m -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true"
+# Robolectric: extract its native runtime onto disk (not the 512MB /tmp tmpfs)
+# and resolve its android-all artifacts from the local mirror cache.
+export TMPDIR="$PWD/.local/tmp"
+mkdir -p "$TMPDIR"
+export ROBOLECTRIC_REPO_URL="file:///home/hatch/workspace/tools/mirror-cache/central"
+if ! curl -s -o /dev/null --max-time 3 http://127.0.0.1:18080/central/; then
+  (cd ~/workspace/tools && nohup python3 mirror.py > /tmp/mirror.log 2>&1 &)
+  sleep 1
+fi
+exec ~/workspace/tools/with-build-lock.sh \
+  ~/workspace/tools/gradle-8.9/bin/gradle "$@" \
+  -Dorg.gradle.daemon=false -Dkotlin.daemon.enabled=false --max-workers=1

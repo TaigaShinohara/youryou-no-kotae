@@ -1,0 +1,17 @@
+# 署名鍵・パスワード（絶対に含めない）
+.local/
+*.keystore
+*.jks
+signing.properties
+
+# ビルド成果物・キャッシュ
+.gradle/
+.kotlin/
+app/build/
+build/
+*.apk
+*.aab
+
+# ローカル設定・ログ
+local.properties
+*.log

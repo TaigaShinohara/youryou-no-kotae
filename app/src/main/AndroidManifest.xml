@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- Sleeping apps (v0.12, competitor gap F2): usage access is
+         opt-in — granted by the user in the OS settings, never
+         requested at runtime — and without it the app shows nothing
+         about apps. QUERY_ALL_PACKAGES is what lets the installed
+         apps be listed at all under Android 11+ package visibility;
+         both are recorded in docs/FIX_v0.12.md. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Wide scan (v0.13): all-files access is opt-in — granted by
+         the user in the OS settings (never requested at runtime,
+         never required) — and only widens the scan to non-media
+         files. Declaring it is not holding it: without the grant
+         the app behaves exactly as before. NOTE: this is a
+         Google Play restricted permission; a store submission
+         needs a core-functionality justification for it
+         (docs/FIX_v0.13.md). -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <application
+        android:allowBackup="true"
+        android:label="@string/app_name"
+        android:theme="@style/AppTheme">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
