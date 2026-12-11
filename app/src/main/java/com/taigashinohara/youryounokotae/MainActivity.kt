@@ -292,6 +292,9 @@ class MainActivity : AppCompatActivity() {
         const val ID_ESCAPE_STATUS = 1030
         const val ID_ESCAPE_TOTRASH_BUTTON = 1031
         private const val REQ_PERMISSIONS = 2001
+        /** Set once the media permission has been requested; with the
+         *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
+        private const val PREF_MEDIA_ASKED = "mediaPermissionAsked"
         private const val REQ_TRASH = 2002
         private const val REQ_UNTRASH = 2004
         private const val REQ_OMAKASE = 2005
@@ -311,6 +314,10 @@ class MainActivity : AppCompatActivity() {
     /** A scan was asked for while permission was missing; run it as
      *  soon as the permission lands (v0.10). */
     private var scanAfterPermission = false
+    /** True while the permission gate is the visible content (F1), so
+     *  returning from the OS settings can redraw it. Cleared by
+     *  [setContent] and [setContentFull]. */
+    private var gateShown = false
     /** Detail category-list ordering (v0.12): session state; the
      *  default is the long-standing safety-first order. */
     private var detailSort = DetailSort.DEFAULT
@@ -518,8 +525,11 @@ class MainActivity : AppCompatActivity() {
                 selected.clear()
                 reloadCandidates()
                 showNow()
-                // The result of omakase is one calm line (FLOW_v2).
-                showSnack("軽くなったよ")
+                // The result of omakase is one calm line (FLOW_v2). It says
+                // what happened, not what it freed: the items are in the
+                // OS trash for about 30 days, so the device's free space
+                // only grows once that trash is emptied (H1, SPEC/CONCEPT v3).
+                showSnack("ゴミ箱へ移したよ。空き容量は、ゴミ箱を空にすると増えるよ", long = true)
             }
             REQ_TRASH -> {
                 addTrashedByApp(pendingTrashBytes)
@@ -571,8 +581,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSnack(text: String) {
-        Snackbar.make(contentBox, text, Snackbar.LENGTH_SHORT).show()
+    private fun showSnack(text: String, long: Boolean = false) {
+        Snackbar.make(
+            contentBox, text,
+            if (long) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT,
+        ).show()
     }
 
     /**
@@ -625,6 +638,12 @@ class MainActivity : AppCompatActivity() {
         prefs.getLong(key, 0L)
     } catch (e: Exception) {
         0L
+    }
+
+    private fun prefsBoolean(key: String): Boolean = try {
+        prefs.getBoolean(key, false)
+    } catch (e: Exception) {
+        false
     }
 
     /** Applies one prefs edit; false when it could not be
@@ -734,12 +753,53 @@ class MainActivity : AppCompatActivity() {
             gateCharacter,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)),
         )
-        col.addView(bodyText("候補を見るには、写真・動画の許可が必要です。"))
-        val btn = filledButton("許可する").apply {
-            setOnClickListener { requestPermissions(neededPermissions(), REQ_PERMISSIONS) }
+        if (isPermanentlyDenied()) {
+            // F1: the OS will not show the dialog again, so the only way
+            // forward is the app's settings screen (the grant lives there).
+            col.addView(bodyText(
+                "写真・動画の許可がオフのままです。設定で「写真と動画」を許可してください。" +
+                    "候補は端末の中だけで見ます。外には送りません。"
+            ))
+            val settingsBtn = filledButton("設定を開く").apply {
+                setOnClickListener { openAppSettings() }
+            }
+            col.addView(settingsBtn, matchWrap())
+        } else {
+            col.addView(bodyText("候補を見るには、写真・動画の許可が必要です。"))
+            val btn = filledButton("許可する").apply {
+                setOnClickListener { requestMediaPermission() }
+            }
+            col.addView(btn, matchWrap())
         }
-        col.addView(btn, matchWrap())
         setContent(col)
+        gateShown = true
+    }
+
+    /** Denied, and the OS no longer offers the dialog: asked before,
+     *  not granted, and no rationale shown (the user ticked 「今後は確認しない」
+     *  or denied twice). A first-ever launch is never 永久拒否 (F1). */
+    private fun isPermanentlyDenied(): Boolean {
+        if (hasMediaPermission()) return false
+        if (!prefsBoolean(PREF_MEDIA_ASKED)) return false
+        return neededPermissions().none { shouldShowRequestPermissionRationale(it) }
+    }
+
+    private fun requestMediaPermission() {
+        // The flag is written before the request so that a denial
+        // always finds it set. A failed write only hides the settings
+        // route, which the user then reaches by the request button.
+        prefsEdit { putBoolean(PREF_MEDIA_ASKED, true) }
+        requestPermissions(neededPermissions(), REQ_PERMISSIONS)
+    }
+
+    private fun openAppSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            showSnack("設定画面を開けませんでした")
+        }
     }
 
     // ---- data ------------------------------------------------------------
@@ -810,6 +870,11 @@ class MainActivity : AppCompatActivity() {
         // changed (v0.13): Now's range line and grant path describe
         // the grant, so redraw Now rather than leave a stale claim
         // on screen. The scan itself re-reads the grant every time.
+        // F1: back from the app settings with the grant given, the gate
+        // gives way to Now; still refused, the gate simply redraws.
+        if (gateShown) {
+            if (hasMediaPermission()) showNow() else showPermissionGate()
+        }
         val wideNow = hasWideAccess()
         if (renderedWideAccess != null && renderedWideAccess != wideNow &&
             ::navBar.isInitialized && navBar.selectedItemId == ID_NAV_NOW && !scanning
@@ -850,7 +915,7 @@ class MainActivity : AppCompatActivity() {
         if (scanning) return
         if (!hasMediaPermission()) {
             scanAfterPermission = true
-            requestPermissions(neededPermissions(), REQ_PERMISSIONS)
+            requestMediaPermission()
             return
         }
         scanning = true
@@ -2895,7 +2960,9 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             warningCheck = MaterialCheckBox(this).apply {
-                text = "バックアップがありません。ゴミ箱の30日を過ぎると戻せません"
+                // H2: the backup state is not readable from other apps, so
+                // it is never claimed as 「ない」 here — only "not confirmed".
+                text = "バックアップは確認できませんでした。ゴミ箱の30日を過ぎると戻せません"
                 buttonTintList = ColorStateList.valueOf(colorOf(MaterialR.attr.colorError))
                 setOnCheckedChangeListener { _, _ -> refreshActions() }
             }
@@ -3207,6 +3274,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setContent(col: LinearLayout) {
+        gateShown = false
         contentBox.removeAllViews()
         val scroll = ScrollView(this).apply { addView(col) }
         contentBox.addView(
@@ -3222,6 +3290,7 @@ class MainActivity : AppCompatActivity() {
      *  wrapping one in a ScrollView would force every row to be
      *  laid out and defeat the recycling entirely. */
     private fun setContentFull(view: View) {
+        gateShown = false
         contentBox.removeAllViews()
         contentBox.addView(
             view,
