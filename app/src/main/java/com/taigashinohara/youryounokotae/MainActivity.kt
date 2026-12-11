@@ -582,10 +582,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSnack(text: String, long: Boolean = false) {
+        // H3: anchor above the bottom navigation so the message is
+        // not hidden behind it.
         Snackbar.make(
             contentBox, text,
             if (long) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT,
-        ).show()
+        ).setAnchorView(navBar).show()
     }
 
     /**
@@ -600,7 +602,7 @@ class MainActivity : AppCompatActivity() {
     private fun showErrorSnack(kind: ErrorKind, retry: (() -> Unit)? = null) {
         val bar = Snackbar.make(
             contentBox, ErrorMessages.text(kind), Snackbar.LENGTH_LONG,
-        )
+        ).setAnchorView(navBar)
         if (retry != null && ErrorMessages.offersRetry(kind)) {
             bar.setAction(ErrorMessages.RETRY_LABEL) { retry() }
         }
