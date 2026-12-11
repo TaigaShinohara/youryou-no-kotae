@@ -1984,8 +1984,18 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startScan() }
         }
         col.addView(rescan, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
-        setContent(col)
-        updateConfirmBar(col)
+        // M3: the confirm bar is pinned under the list, like the
+        // category and kept screens, so it stays reachable at any
+        // scroll depth instead of at the end of the long list.
+        val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = listScreenRoot()
+        root.addView(
+            ScrollView(this).apply { addView(col) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        root.addView(confirmSlot, matchWrap())
+        setContentFull(root)
+        refreshConfirmBar(confirmSlot)
     }
 
     /** The entry to the kept list, at the very end of Detail (UX-05). */
@@ -2783,7 +2793,9 @@ class MainActivity : AppCompatActivity() {
         // moves it to the kept list — but no path from this card
         // selects it for the trash.
         if (!c.isDupOriginal) {
-            val pick = filledButton(if (isSelected) "選んだ（解除）" else "ゴミ箱へ")
+            // M3: selecting only marks the item; nothing moves until the
+            // confirm bar and its sheet, so the label says 「選ぶ」.
+            val pick = filledButton(if (isSelected) "選んだ（解除）" else "選ぶ")
             pick.setOnClickListener {
                 if (selected.containsKey(c.uriString)) selected.remove(c.uriString)
                 else selected[c.uriString] = c
@@ -2812,15 +2824,6 @@ class MainActivity : AppCompatActivity() {
         ).apply { setMargins(0, dp(6), 0, dp(6)) }
         card.layoutParams = lp
         return card
-    }
-
-    private fun updateConfirmBar(col: LinearLayout) {
-        if (selected.isEmpty()) return
-        val bar = filledButton("選んだ ${selected.size}件を確認へ").apply {
-            id = ID_CONFIRM_BUTTON
-            setOnClickListener { showConfirmSheet() }
-        }
-        col.addView(bar, matchWrap())
     }
 
     // ---- omakase sheet ------------------------------------------------------
@@ -3163,7 +3166,8 @@ class MainActivity : AppCompatActivity() {
         // preview is for looking and for the keep decision; the
         // trash path exists only for the copies.
         if (!c.isDupOriginal) {
-            val trash = filledButton("ゴミ箱へ")
+            // M3: this opens the confirm sheet; it does not trash by itself.
+            val trash = filledButton("ゴミ箱候補に入れる")
             trash.setOnClickListener {
                 previewDialog?.dismiss()
                 showConfirmSheetFor(c)
@@ -3333,10 +3337,9 @@ class MainActivity : AppCompatActivity() {
         }
 
     /** The confirm slot at the bottom of a list screen (v0.16):
-     *  the same 「選んだ ○件を確認へ」 action the ScrollView
-     *  screens append via [updateConfirmBar] — pinned under the
-     *  list, so it stays reachable at any scroll depth instead of
-     *  living at the end of a possibly enormous scroll. */
+     *  the same 「選んだ ○件を確認へ」 action. Detail uses it too
+     *  (M3), so the bar stays reachable at any scroll depth instead
+     *  of living at the end of a possibly enormous scroll. */
     private fun refreshConfirmBar(slot: LinearLayout) {
         slot.removeAllViews()
         if (selected.isEmpty()) return

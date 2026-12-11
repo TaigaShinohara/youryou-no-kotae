@@ -530,7 +530,7 @@ class MainActivityTest {
         assertFalse(texts.any { it == "大容量動画　500 MB　3:24　バックアップ不明" })
         assertTrue(texts.any { it.contains("大きな動画です") })
         assertTrue(texts.any { it == "残す" })
-        assertTrue(texts.any { it == "ゴミ箱へ" })
+        assertTrue(texts.any { it == "選ぶ" })
         // The preview is a place to LOOK and decide — it is not
         // itself a confirm sheet and fires nothing from here.
         assertFalse(texts.any { it.contains("ゴミ箱へ入れる") })
@@ -586,11 +586,11 @@ class MainActivityTest {
         assertNotNull(findById(previewRoot, MainActivity.ID_PREVIEW_IMAGE))
         val previewTexts = allText(previewRoot)
         assertTrue(previewTexts.any { it.contains("Screenshot_1.png") })
-        assertTrue(previewTexts.any { it == "ゴミ箱へ" })
+        assertTrue(previewTexts.any { it == "ゴミ箱候補に入れる" })
 
         // The preview's trash action opens the confirm sheet: its
         // own action and reassurance are what shows next.
-        findButtonWithText(previewRoot, "ゴミ箱へ")!!.performClick()
+        findButtonWithText(previewRoot, "ゴミ箱候補に入れる")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         val confirm = ShadowDialog.getLatestDialog()
         assertNotNull(confirm)
@@ -641,7 +641,7 @@ class MainActivityTest {
         assertTrue(texts.any { it.startsWith("重複（確認済み）　") })
         // Exactly ONE card offers the trash pick: the copy's. The
         // original left the deletable side.
-        assertEquals(1, texts.count { it == "ゴミ箱へ" })
+        assertEquals(1, texts.count { it == "選ぶ" })
         assertEquals(2, texts.count { it == "残す" })
     }
 
@@ -1244,7 +1244,7 @@ class MainActivityTest {
         // The first item of the default order is on screen.
         assertTrue(allText(root).any { it.contains("old_1.dat") })
         // Picking still works at scale: the confirm bar appears.
-        val pick = findButtonWithText(root, "ゴミ箱へ")
+        val pick = findButtonWithText(root, "選ぶ")
         assertNotNull(pick)
         pick!!.performClick()
         layoutRoot(root)
