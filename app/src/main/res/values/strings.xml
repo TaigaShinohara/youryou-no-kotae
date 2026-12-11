@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">容量のこたえ</string>
+    <!-- L2: 今回の UX 修正で触れた画面文言を、Kotlin の直書きから移した。 -->
+    <string name="gate_permission_reason">候補を見るには、写真・動画の許可が必要です。\n候補は端末の中だけで見ます。外には送りません。ゴミ箱へ移すだけで、完全には消しません。</string>
+    <string name="scan_stopped">スキャンをやめたよ</string>
+    <string name="cancel">キャンセル</string>
+    <string name="pick_select">選ぶ</string>
+    <string name="pick_selected">選んだ（解除）</string>
+    <string name="trash_candidate">ゴミ箱候補に入れる</string>
+    <string name="trash_disabled_hint">上の警告にチェックを入れると押せます</string>
+    <string name="escape_action">SSDにコピーして残す</string>
 </resources>

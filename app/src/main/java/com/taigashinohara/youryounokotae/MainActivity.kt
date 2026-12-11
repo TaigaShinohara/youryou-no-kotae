@@ -201,11 +201,11 @@ import com.google.android.material.appbar.MaterialToolbar
  * was already there.
  *
  * v0.17 (the user's own proposal, adopted 2026-12-08; fix
- * record docs/FIX_v0.17.md): 「SSDへ逃がす」 — instead of (or
+ * record docs/FIX_v0.17.md): 「SSDにコピーして残す」 — instead of (or
  * before) trashing a candidate, copy it to the folder the user
  * picked on external storage (SAF), verify the copy by size +
  * SHA-256 read back from the destination, and remember it. Only
- * a verified copy counts: the item then wears a 「SSDに逃がし
+ * a verified copy counts: the item then wears a 「SSDにコピー
  * 済み」 chip and the confirm sheet stops demanding its
  * no-backup warning, because that warning's premise is no
  * longer true. Entries are the preview (one item) and the
@@ -291,6 +291,7 @@ class MainActivity : AppCompatActivity() {
         const val ID_ESCAPE_PROGRESS = 1029
         const val ID_ESCAPE_STATUS = 1030
         const val ID_ESCAPE_TOTRASH_BUTTON = 1031
+        const val ID_SCAN_CANCEL_BUTTON = 1032
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -311,6 +312,10 @@ class MainActivity : AppCompatActivity() {
     private var hasScanned = false
     /** A scan is running on its background thread (v0.10). */
     private var scanning = false
+    /** Bumped by every scan start and by a cancel (M7): a scan whose
+     *  generation no longer matches is stale, and its result is dropped
+     *  so an interrupted scan never changes what the user sees. */
+    private var scanGeneration = 0
     /** A scan was asked for while permission was missing; run it as
      *  soon as the permission lands (v0.10). */
     private var scanAfterPermission = false
@@ -582,10 +587,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSnack(text: String, long: Boolean = false) {
+        // H3: anchor above the bottom navigation so the message is
+        // not hidden behind it.
         Snackbar.make(
             contentBox, text,
             if (long) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT,
-        ).show()
+        ).setAnchorView(navBar).show()
     }
 
     /**
@@ -600,7 +607,7 @@ class MainActivity : AppCompatActivity() {
     private fun showErrorSnack(kind: ErrorKind, retry: (() -> Unit)? = null) {
         val bar = Snackbar.make(
             contentBox, ErrorMessages.text(kind), Snackbar.LENGTH_LONG,
-        )
+        ).setAnchorView(navBar)
         if (retry != null && ErrorMessages.offersRetry(kind)) {
             bar.setAction(ErrorMessages.RETRY_LABEL) { retry() }
         }
@@ -745,7 +752,9 @@ class MainActivity : AppCompatActivity() {
         // empty". The picture stays the calm character; the words
         // tell the truth. The visible line below already did.
         val gateCharacter =
-            characterView(CharacterMood.LIGHT, CharacterLogic.lineFor(CharacterMood.LIGHT, false))
+            // M2 applies here too: nothing has been seen yet, so the figure
+            // is the neutral face, not the 「すっきり」 one.
+            characterView(CharacterMood.NORMAL, "まだ見ていないよ")
                 .apply {
                     contentDescription = "いまの状態：まだ許可がありません。候補は見えていません"
                 }
@@ -765,7 +774,10 @@ class MainActivity : AppCompatActivity() {
             }
             col.addView(settingsBtn, matchWrap())
         } else {
-            col.addView(bodyText("候補を見るには、写真・動画の許可が必要です。"))
+            // M1: say what the permission is for, and what it does not do.
+            col.addView(bodyText(
+                getString(R.string.gate_permission_reason)
+            ))
             val btn = filledButton("許可する").apply {
                 setOnClickListener { requestMediaPermission() }
             }
@@ -919,6 +931,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         scanning = true
+        val generation = ++scanGeneration
         showScanning()
         // The wide grant is read as the scan starts: a grant given
         // in the OS settings applies from the next scan on (v0.13).
@@ -935,7 +948,7 @@ class MainActivity : AppCompatActivity() {
                     // collection itself — the scan's speed is the
                     // scan's own, exactly as before.
                     runOnUiThread {
-                        if (scanning) updateScanProgress(progress)
+                        if (scanning && generation == scanGeneration) updateScanProgress(progress)
                     }
                 }
             } catch (e: Exception) { null }
@@ -943,6 +956,9 @@ class MainActivity : AppCompatActivity() {
             // without usage access this is the empty list.
             val loadedUnused = loadUnusedApps()
             runOnUiThread {
+                // M7: a scan the user cancelled lands here too; its result
+                // is dropped and the screen it left stays as it was.
+                if (generation != scanGeneration) return@runOnUiThread
                 scanning = false
                 stopScanPresentation()
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -972,6 +988,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    /** Stop the scan from the user's side (M7). The background read
+     *  cannot be interrupted, so its late result is discarded by
+     *  generation; the screen goes back to what it showed before. */
+    private fun cancelScan() {
+        if (!scanning) return
+        scanGeneration++
+        scanning = false
+        stopScanPresentation()
+        if (hasScanned) showDetail() else showNow()
+        showSnack(getString(R.string.scan_stopped))
     }
 
     /** Whether motion is allowed right now (v0.16): the OS
@@ -1066,6 +1094,13 @@ class MainActivity : AppCompatActivity() {
         }
         scanProgressBar = bar
         col.addView(bar, matchWrap())
+        // M7: the scan can be stopped here, like the escape copy's
+        // 「キャンセル」. Stopping keeps the screen and results as they were.
+        val cancel = outlinedButton(getString(R.string.cancel)).apply {
+            id = ID_SCAN_CANCEL_BUTTON
+            setOnClickListener { cancelScan() }
+        }
+        col.addView(cancel, matchWrap().apply { topMargin = dp(16) })
         setContent(col)
         startScanAnimations(glow, character)
     }
@@ -1229,7 +1264,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- escape to SSD (v0.17) -------------------------------------------
     //
-    // 「SSDへ逃がす」: copy picked candidates to the folder the
+    // 「SSDにコピーして残す」: copy picked candidates to the folder the
     // user chose on external storage, verify the copies, and only
     // then offer the (existing, confirm-sheet) trash path for the
     // originals. The feature is the safety policy extended, not a
@@ -1351,16 +1386,16 @@ class MainActivity : AppCompatActivity() {
         escapeBytesText = null
         box.addView(sheetHandle())
         box.addView(
-            styledText("SSDへ逃がす", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText(getString(R.string.escape_action), R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val total = escapeItems.sumOf { it.sizeBytes }
         box.addView(bodyText(
-            "${escapeItems.size}件　${CandidateLogic.formatSize(total)} をコピーします。元はそのまま残ります"
+            "${escapeItems.size}件　${CandidateLogic.formatSize(total)} をSSDにコピーします。元のファイルは端末にそのまま残ります"
         ))
         when (val state = escapeDestState()) {
             is EscapeDestState.NotSet -> {
-                box.addView(bodyText("逃がし先がまだ決まっていません"))
+                box.addView(bodyText("コピー先がまだ決まっていません"))
                 val pick = filledButton("フォルダを選ぶ").apply {
                     id = ID_ESCAPE_PICK_BUTTON
                     setOnClickListener { launchEscapeTreePicker() }
@@ -1373,14 +1408,14 @@ class MainActivity : AppCompatActivity() {
                 // in. Say so and stop; never fall back to writing
                 // somewhere else.
                 box.addView(bodyText(
-                    "逃がし先のフォルダにアクセスできません。SSDがつながっているか確かめてください"
+                    "コピー先のフォルダにアクセスできません。SSDがつながっているか確かめてください"
                 ))
                 val pick = filledButton("フォルダを選び直す").apply {
                     id = ID_ESCAPE_PICK_BUTTON
                     setOnClickListener { launchEscapeTreePicker() }
                 }
                 box.addView(pick, matchWrap())
-                val clear = textButton("逃がし先を外す").apply {
+                val clear = textButton("コピー先を外す").apply {
                     setOnClickListener { clearEscapeDest() }
                 }
                 box.addView(clear, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
@@ -1388,7 +1423,7 @@ class MainActivity : AppCompatActivity() {
             is EscapeDestState.Ready -> {
                 box.addView(
                     styledText(
-                        "逃がし先：${state.label}",
+                        "コピー先：${state.label}",
                         R.style.TextAppearance_Youryou_BodyMediumVariant,
                     ).apply {
                         id = ID_ESCAPE_DEST_LINE
@@ -1396,7 +1431,7 @@ class MainActivity : AppCompatActivity() {
                     },
                     matchWrap(),
                 )
-                val start = filledButton("逃がしをはじめる").apply {
+                val start = filledButton("コピーをはじめる").apply {
                     id = ID_ESCAPE_START_BUTTON
                     setOnClickListener { runEscape(state) }
                 }
@@ -1405,11 +1440,11 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
-                val change = textButton("逃がし先を変える").apply {
+                val change = textButton("コピー先を変える").apply {
                     setOnClickListener { launchEscapeTreePicker() }
                 }
                 row.addView(change)
-                val clear = textButton("逃がし先を外す").apply {
+                val clear = textButton("コピー先を外す").apply {
                     setOnClickListener { clearEscapeDest() }
                 }
                 row.addView(clear)
@@ -1429,7 +1464,7 @@ class MainActivity : AppCompatActivity() {
         box.removeAllViews()
         box.addView(sheetHandle())
         box.addView(
-            styledText("逃がしています", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText("コピーしています", R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val status = styledText("", R.style.TextAppearance_Youryou_BodyMedium).apply {
@@ -1451,7 +1486,7 @@ class MainActivity : AppCompatActivity() {
         }
         escapeProgressBar = bar
         box.addView(bar, matchWrap())
-        val cancel = outlinedButton("キャンセル").apply {
+        val cancel = outlinedButton(getString(R.string.cancel)).apply {
             setOnClickListener { escapeCancelRequested = true }
         }
         box.addView(cancel, matchWrap())
@@ -1494,7 +1529,7 @@ class MainActivity : AppCompatActivity() {
             // v0.18 safety net: the engine answers its own
             // failures per item, but an UNEXPECTED exception on
             // this thread used to kill it silently — the sheet
-            // stayed on 「逃がしています」 forever, non-cancelable,
+            // stayed on 「コピーしています」 forever, non-cancelable,
             // with escapeRunning stuck true. The net below lands
             // the run in the result phase with whatever outcomes
             // exist (verified ones are recorded there as usual)
@@ -1513,7 +1548,7 @@ class MainActivity : AppCompatActivity() {
                 for (c in items) {
                     outcomes += EscapeOutcome.Failed(
                         EscapeItem(c.uriString, c.name, c.sizeBytes),
-                        "逃がし先にアクセスできませんでした",
+                        "コピー先にアクセスできませんでした",
                     )
                 }
             } else {
@@ -1650,7 +1685,7 @@ class MainActivity : AppCompatActivity() {
         escapeBytesText = null
         box.addView(sheetHandle())
         box.addView(
-            styledText("逃がし終わり", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText("コピーが終わりました", R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val byUri = escapeItems.associateBy { it.uriString }
@@ -1659,13 +1694,13 @@ class MainActivity : AppCompatActivity() {
         val verified = outcomes.filterIsInstance<EscapeOutcome.Verified>()
         if (verified.isNotEmpty()) {
             box.addView(bodyText(
-                "逃がせた（照合済み）：${verified.size}件　" +
+                "コピーできた（確認済み）：${verified.size}件　" +
                     CandidateLogic.formatSize(verified.sumOf { sizeOf(it) })
             ))
         }
         val already = outcomes.filterIsInstance<EscapeOutcome.AlreadyThere>()
         if (already.isNotEmpty()) {
-            box.addView(bodyText("同じものが、もう逃がし先にありました：${already.size}件"))
+            box.addView(bodyText("同じものが、もうコピー先にありました：${already.size}件"))
         }
         val failed = outcomes.filterIsInstance<EscapeOutcome.Failed>()
         if (failed.isNotEmpty()) {
@@ -1695,13 +1730,13 @@ class MainActivity : AppCompatActivity() {
             // removed (the drive vanished mid-cleanup). It is NOT
             // counted as escaped anywhere — this line is the whole
             // of its existence in the app.
-            box.addView(bodyText("作りかけのコピーが${partials}件、逃がし先に残っています"))
+            box.addView(bodyText("作りかけのコピーが${partials}件、コピー先に残っています"))
         }
         if (verifiedItems.isNotEmpty()) {
             // The way onward for the originals: the EXISTING
             // confirm sheet (its own checks, its own action) —
             // escaping never becomes a side door into the trash.
-            val toTrash = filledButton("逃がせた分をゴミ箱へ").apply {
+            val toTrash = filledButton("コピーできた分をゴミ箱へ").apply {
                 id = ID_ESCAPE_TOTRASH_BUTTON
                 setOnClickListener {
                     escapeDialog?.dismiss()
@@ -1753,7 +1788,15 @@ class MainActivity : AppCompatActivity() {
     private fun showNow() {
         syncNav(ID_NAV_NOW)
         val totalBytes = allCandidates.sumOf { it.sizeBytes }
-        val mood = CharacterLogic.moodFor(totalBytes, freeSpaceRatio())
+        // M2: before the first scan nothing has been seen, so the
+        // character must not show the 「すっきり」 face that an empty
+        // candidate list would give. NORMAL is the neutral face the
+        // scanning screen already uses while it looks ("探しています").
+        val mood = if (hasScanned) {
+            CharacterLogic.moodFor(totalBytes, freeSpaceRatio())
+        } else {
+            CharacterMood.NORMAL
+        }
         val targets = CandidateLogic.omakaseTargets(allCandidates, keptUris())
         val line = if (hasScanned) {
             CharacterLogic.lineFor(mood, allCandidates.isNotEmpty())
@@ -1969,8 +2012,18 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startScan() }
         }
         col.addView(rescan, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
-        setContent(col)
-        updateConfirmBar(col)
+        // M3: the confirm bar is pinned under the list, like the
+        // category and kept screens, so it stays reachable at any
+        // scroll depth instead of at the end of the long list.
+        val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = listScreenRoot()
+        root.addView(
+            ScrollView(this).apply { addView(col) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        root.addView(confirmSlot, matchWrap())
+        setContentFull(root)
+        refreshConfirmBar(confirmSlot)
     }
 
     /** The entry to the kept list, at the very end of Detail (UX-05). */
@@ -2635,8 +2688,8 @@ class MainActivity : AppCompatActivity() {
             // at load; an item whose file changed since its
             // escape does not wear it.
             val ssdChip = Chip(this).apply {
-                text = "✓ SSDに逃がし済み"
-                contentDescription = "SSDに逃がし済み（照合済み）"
+                text = "✓ SSDにコピー済み"
+                contentDescription = "SSDにコピー済み（確認済み）"
                 isClickable = false
                 isFocusable = false
                 chipBackgroundColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
@@ -2768,7 +2821,9 @@ class MainActivity : AppCompatActivity() {
         // moves it to the kept list — but no path from this card
         // selects it for the trash.
         if (!c.isDupOriginal) {
-            val pick = filledButton(if (isSelected) "選んだ（解除）" else "ゴミ箱へ")
+            // M3: selecting only marks the item; nothing moves until the
+            // confirm bar and its sheet, so the label says 「選ぶ」.
+            val pick = filledButton(if (isSelected) getString(R.string.pick_selected) else getString(R.string.pick_select))
             pick.setOnClickListener {
                 if (selected.containsKey(c.uriString)) selected.remove(c.uriString)
                 else selected[c.uriString] = c
@@ -2797,15 +2852,6 @@ class MainActivity : AppCompatActivity() {
         ).apply { setMargins(0, dp(6), 0, dp(6)) }
         card.layoutParams = lp
         return card
-    }
-
-    private fun updateConfirmBar(col: LinearLayout) {
-        if (selected.isEmpty()) return
-        val bar = filledButton("選んだ ${selected.size}件を確認へ").apply {
-            id = ID_CONFIRM_BUTTON
-            setOnClickListener { showConfirmSheet() }
-        }
-        col.addView(bar, matchWrap())
     }
 
     // ---- omakase sheet ------------------------------------------------------
@@ -2983,6 +3029,9 @@ class MainActivity : AppCompatActivity() {
         col.addView(bodyText("30日は復元できます。"))
 
         val trashBtn = filledButton("ゴミ箱へ入れる")
+        // M4: a disabled button cannot be tapped, so the reason sits
+        // right above it, shown only while it is disabled.
+        val gateHint = bodyText(getString(R.string.trash_disabled_hint))
 
         // The single action on this sheet is moving to the trash. There
         // is deliberately no permanent-delete action: concept v3 removed
@@ -2994,17 +3043,21 @@ class MainActivity : AppCompatActivity() {
         refreshActions = {
             trashBtn.isEnabled =
                 CandidateLogic.canProceed(items, warningCheck?.isChecked ?: true, excludeRisky)
+            gateHint.visibility = if (trashBtn.isEnabled) View.GONE else View.VISIBLE
         }
+        refreshActions()
         trashBtn.setOnClickListener {
+            // The button is disabled until the gate opens, so this check
+            // only guards the rule itself; no message is needed (M4).
             val checked = warningCheck?.isChecked ?: true
             if (!CandidateLogic.canProceed(items, checked, excludeRisky)) {
-                showSnack("先にチェックを入れてください（または、この分だけ外す）")
                 return@setOnClickListener
             }
             val targets = if (excludeRisky) safe else items
             confirmDialog?.dismiss()
             launchTrash(targets)
         }
+        col.addView(gateHint, matchWrap())
         col.addView(trashBtn, matchWrap())
         // The other decision on this sheet (v0.17): escape the
         // picked items to the SSD instead of trashing them. It
@@ -3015,7 +3068,7 @@ class MainActivity : AppCompatActivity() {
         // escape sheet takes it from here; this sheet's own
         // warning state does not follow (escaping risks nothing
         // the warning guards).
-        val escapeBtn = outlinedButton("SSDへ逃がす").apply {
+        val escapeBtn = outlinedButton(getString(R.string.escape_action)).apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
                 confirmDialog?.dismiss()
@@ -3134,7 +3187,7 @@ class MainActivity : AppCompatActivity() {
         // It is offered for originals too: escaping is a copy, not
         // a removal, so the "originals are never targets" rule
         // (which is about the trash) does not apply to it.
-        val escape = outlinedButton("SSDへ逃がす").apply {
+        val escape = outlinedButton(getString(R.string.escape_action)).apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
                 previewDialog?.dismiss()
@@ -3148,7 +3201,8 @@ class MainActivity : AppCompatActivity() {
         // preview is for looking and for the keep decision; the
         // trash path exists only for the copies.
         if (!c.isDupOriginal) {
-            val trash = filledButton("ゴミ箱へ")
+            // M3: this opens the confirm sheet; it does not trash by itself.
+            val trash = filledButton(getString(R.string.trash_candidate))
             trash.setOnClickListener {
                 previewDialog?.dismiss()
                 showConfirmSheetFor(c)
@@ -3318,10 +3372,9 @@ class MainActivity : AppCompatActivity() {
         }
 
     /** The confirm slot at the bottom of a list screen (v0.16):
-     *  the same 「選んだ ○件を確認へ」 action the ScrollView
-     *  screens append via [updateConfirmBar] — pinned under the
-     *  list, so it stays reachable at any scroll depth instead of
-     *  living at the end of a possibly enormous scroll. */
+     *  the same 「選んだ ○件を確認へ」 action. Detail uses it too
+     *  (M3), so the bar stays reachable at any scroll depth instead
+     *  of living at the end of a possibly enormous scroll. */
     private fun refreshConfirmBar(slot: LinearLayout) {
         slot.removeAllViews()
         if (selected.isEmpty()) return

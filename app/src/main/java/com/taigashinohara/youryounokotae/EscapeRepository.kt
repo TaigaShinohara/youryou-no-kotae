@@ -8,7 +8,7 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * The Android half of "SSDへ逃がす" (v0.17): an [EscapeDest] over
+ * The Android half of "SSDにコピーして残す" (v0.17): an [EscapeDest] over
  * a Storage Access Framework document tree — the folder on an
  * external SSD / SD card the user picked in the OS folder picker.
  * SAF is the whole permission story: the app can touch exactly
@@ -73,7 +73,7 @@ class SafEscapeDest(
     }
 
     /** The picked folder's display name, for the sheet's
-     *  「逃がし先：…」 line. Null when the tree cannot be read. */
+     *  「コピー先：…」 line. Null when the tree cannot be read. */
     val label: String? get() = treeRow()?.first
 
     /** True when the destination can actually be written to right

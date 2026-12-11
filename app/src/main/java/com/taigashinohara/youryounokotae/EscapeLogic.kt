@@ -218,7 +218,7 @@ class EscapeEngine(private val dest: EscapeDest) {
         }
 
         val created = dest.create(targetName)
-            ?: return EscapeOutcome.Failed(item, "逃がし先にファイルを作れませんでした")
+            ?: return EscapeOutcome.Failed(item, "コピー先にファイルを作れませんでした")
         // From here the file is OURS: any failure before
         // verification removes it again, so the destination never
         // keeps a copy this app cannot vouch for.
@@ -279,7 +279,7 @@ class EscapeEngine(private val dest: EscapeDest) {
             val removed = dest.delete(created)
             if (removed) taken.remove(created.name)
             return EscapeOutcome.Failed(
-                item, "コピー後の照合で、元と一致しませんでした", partialLeft = !removed,
+                item, "コピー後の確認で、元と一致しませんでした", partialLeft = !removed,
             )
         }
         return EscapeOutcome.Verified(item, created.name, source.first)
@@ -290,7 +290,7 @@ class EscapeEngine(private val dest: EscapeDest) {
  * One escaped item, as the app remembers it (v0.17): which
  * candidate, under what name it sits in the destination, the
  * source size and content hash at escape time, and when. The
- * record is what lets a later scan show 「SSDに逃がし済み」 and
+ * record is what lets a later scan show 「SSDにコピー済み」 and
  * lets the confirm sheet stop demanding the no-backup warning
  * for an item that provably has a copy.
  */

@@ -206,6 +206,9 @@ class ProportionBarView(context: Context) : View(context) {
     var fraction: Double = 0.0
         set(value) {
             field = value.coerceIn(0.0, 1.0)
+            // L3: the bar is drawn only, so TalkBack would skip it
+            // silently. Name its share; the text beside it says what it is.
+            contentDescription = "割合 ${Math.round(field * 100)}%"
             invalidate()
         }
 
