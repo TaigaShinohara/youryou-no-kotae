@@ -530,7 +530,7 @@ class MainActivityTest {
         assertFalse(texts.any { it == "大容量動画　500 MB　3:24　バックアップ不明" })
         assertTrue(texts.any { it.contains("大きな動画です") })
         assertTrue(texts.any { it == "残す" })
-        assertTrue(texts.any { it == "選ぶ" })
+        assertTrue(texts.any { it == "ゴミ箱候補に入れる" })
         // The preview is a place to LOOK and decide — it is not
         // itself a confirm sheet and fires nothing from here.
         assertFalse(texts.any { it.contains("ゴミ箱へ入れる") })
@@ -688,7 +688,7 @@ class MainActivityTest {
         val sheet = activity.buildEscapeContent(listOf(item))
         val texts = allText(sheet)
         assertTrue(texts.any { it.contains("コピー先がまだ決まっていません") })
-        assertTrue(texts.any { it.contains("元はそのまま残ります") })
+        assertTrue(texts.any { it.contains("元のファイルは端末にそのまま残ります") })
         assertNotNull(findById(sheet, MainActivity.ID_ESCAPE_PICK_BUTTON))
         assertTrue(findById(sheet, MainActivity.ID_ESCAPE_START_BUTTON) == null)
     }
