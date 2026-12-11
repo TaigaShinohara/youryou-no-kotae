@@ -776,9 +776,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             // M1: say what the permission is for, and what it does not do.
             col.addView(bodyText(
-                "候補を見るには、写真・動画の許可が必要です。\n" +
-                    "候補は端末の中だけで見ます。外には送りません。" +
-                    "ゴミ箱へ移すだけで、完全には消しません。"
+                getString(R.string.gate_permission_reason)
             ))
             val btn = filledButton("許可する").apply {
                 setOnClickListener { requestMediaPermission() }
@@ -1001,7 +999,7 @@ class MainActivity : AppCompatActivity() {
         scanning = false
         stopScanPresentation()
         if (hasScanned) showDetail() else showNow()
-        showSnack("スキャンをやめたよ")
+        showSnack(getString(R.string.scan_stopped))
     }
 
     /** Whether motion is allowed right now (v0.16): the OS
@@ -1098,7 +1096,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(bar, matchWrap())
         // M7: the scan can be stopped here, like the escape copy's
         // 「キャンセル」. Stopping keeps the screen and results as they were.
-        val cancel = outlinedButton("キャンセル").apply {
+        val cancel = outlinedButton(getString(R.string.cancel)).apply {
             id = ID_SCAN_CANCEL_BUTTON
             setOnClickListener { cancelScan() }
         }
@@ -1388,7 +1386,7 @@ class MainActivity : AppCompatActivity() {
         escapeBytesText = null
         box.addView(sheetHandle())
         box.addView(
-            styledText("SSDにコピーして残す", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText(getString(R.string.escape_action), R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val total = escapeItems.sumOf { it.sizeBytes }
@@ -1488,7 +1486,7 @@ class MainActivity : AppCompatActivity() {
         }
         escapeProgressBar = bar
         box.addView(bar, matchWrap())
-        val cancel = outlinedButton("キャンセル").apply {
+        val cancel = outlinedButton(getString(R.string.cancel)).apply {
             setOnClickListener { escapeCancelRequested = true }
         }
         box.addView(cancel, matchWrap())
@@ -2825,7 +2823,7 @@ class MainActivity : AppCompatActivity() {
         if (!c.isDupOriginal) {
             // M3: selecting only marks the item; nothing moves until the
             // confirm bar and its sheet, so the label says 「選ぶ」.
-            val pick = filledButton(if (isSelected) "選んだ（解除）" else "選ぶ")
+            val pick = filledButton(if (isSelected) getString(R.string.pick_selected) else getString(R.string.pick_select))
             pick.setOnClickListener {
                 if (selected.containsKey(c.uriString)) selected.remove(c.uriString)
                 else selected[c.uriString] = c
@@ -3033,7 +3031,7 @@ class MainActivity : AppCompatActivity() {
         val trashBtn = filledButton("ゴミ箱へ入れる")
         // M4: a disabled button cannot be tapped, so the reason sits
         // right above it, shown only while it is disabled.
-        val gateHint = bodyText("上の警告にチェックを入れると押せます")
+        val gateHint = bodyText(getString(R.string.trash_disabled_hint))
 
         // The single action on this sheet is moving to the trash. There
         // is deliberately no permanent-delete action: concept v3 removed
@@ -3070,7 +3068,7 @@ class MainActivity : AppCompatActivity() {
         // escape sheet takes it from here; this sheet's own
         // warning state does not follow (escaping risks nothing
         // the warning guards).
-        val escapeBtn = outlinedButton("SSDにコピーして残す").apply {
+        val escapeBtn = outlinedButton(getString(R.string.escape_action)).apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
                 confirmDialog?.dismiss()
@@ -3189,7 +3187,7 @@ class MainActivity : AppCompatActivity() {
         // It is offered for originals too: escaping is a copy, not
         // a removal, so the "originals are never targets" rule
         // (which is about the trash) does not apply to it.
-        val escape = outlinedButton("SSDにコピーして残す").apply {
+        val escape = outlinedButton(getString(R.string.escape_action)).apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
                 previewDialog?.dismiss()
@@ -3204,7 +3202,7 @@ class MainActivity : AppCompatActivity() {
         // trash path exists only for the copies.
         if (!c.isDupOriginal) {
             // M3: this opens the confirm sheet; it does not trash by itself.
-            val trash = filledButton("ゴミ箱候補に入れる")
+            val trash = filledButton(getString(R.string.trash_candidate))
             trash.setOnClickListener {
                 previewDialog?.dismiss()
                 showConfirmSheetFor(c)
