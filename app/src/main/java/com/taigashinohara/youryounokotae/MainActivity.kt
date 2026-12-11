@@ -752,7 +752,9 @@ class MainActivity : AppCompatActivity() {
         // empty". The picture stays the calm character; the words
         // tell the truth. The visible line below already did.
         val gateCharacter =
-            characterView(CharacterMood.LIGHT, CharacterLogic.lineFor(CharacterMood.LIGHT, false))
+            // M2 applies here too: nothing has been seen yet, so the figure
+            // is the neutral face, not the 「すっきり」 one.
+            characterView(CharacterMood.NORMAL, "まだ見ていないよ")
                 .apply {
                     contentDescription = "いまの状態：まだ許可がありません。候補は見えていません"
                 }
