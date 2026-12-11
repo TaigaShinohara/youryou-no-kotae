@@ -767,7 +767,12 @@ class MainActivity : AppCompatActivity() {
             }
             col.addView(settingsBtn, matchWrap())
         } else {
-            col.addView(bodyText("候補を見るには、写真・動画の許可が必要です。"))
+            // M1: say what the permission is for, and what it does not do.
+            col.addView(bodyText(
+                "候補を見るには、写真・動画の許可が必要です。\n" +
+                    "候補は端末の中だけで見ます。外には送りません。" +
+                    "ゴミ箱へ移すだけで、完全には消しません。"
+            ))
             val btn = filledButton("許可する").apply {
                 setOnClickListener { requestMediaPermission() }
             }
@@ -1755,6 +1760,10 @@ class MainActivity : AppCompatActivity() {
     private fun showNow() {
         syncNav(ID_NAV_NOW)
         val totalBytes = allCandidates.sumOf { it.sizeBytes }
+        // M2: before the first scan nothing has been seen, so the
+        // character must not show the 「すっきり」 face that an empty
+        // candidate list would give. NORMAL is the neutral face the
+        // scanning screen already uses while it looks ("探しています").
         val mood = CharacterLogic.moodFor(totalBytes, freeSpaceRatio())
         val targets = CandidateLogic.omakaseTargets(allCandidates, keptUris())
         val line = if (hasScanned) {
