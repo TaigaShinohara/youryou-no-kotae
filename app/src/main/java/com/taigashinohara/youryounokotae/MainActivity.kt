@@ -1764,7 +1764,11 @@ class MainActivity : AppCompatActivity() {
         // character must not show the 「すっきり」 face that an empty
         // candidate list would give. NORMAL is the neutral face the
         // scanning screen already uses while it looks ("探しています").
-        val mood = CharacterLogic.moodFor(totalBytes, freeSpaceRatio())
+        val mood = if (hasScanned) {
+            CharacterLogic.moodFor(totalBytes, freeSpaceRatio())
+        } else {
+            CharacterMood.NORMAL
+        }
         val targets = CandidateLogic.omakaseTargets(allCandidates, keptUris())
         val line = if (hasScanned) {
             CharacterLogic.lineFor(mood, allCandidates.isNotEmpty())
