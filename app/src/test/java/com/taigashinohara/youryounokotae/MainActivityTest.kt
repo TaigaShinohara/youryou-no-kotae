@@ -657,11 +657,11 @@ class MainActivityTest {
         )
         val preview = activity.buildPreviewContent(video, isKept = false) {}
         assertNotNull(findById(preview, MainActivity.ID_ESCAPE_BUTTON))
-        assertTrue(allText(preview).any { it == "SSDへ逃がす" })
+        assertTrue(allText(preview).any { it == "SSDにコピーして残す" })
 
         val sheet = activity.buildConfirmContent(listOf(video))
         assertNotNull(findById(sheet, MainActivity.ID_ESCAPE_BUTTON))
-        assertTrue(allText(sheet).any { it == "SSDへ逃がす" })
+        assertTrue(allText(sheet).any { it == "SSDにコピーして残す" })
         assertTrue(allText(sheet).any { it.contains("コピーだけなら、元は残ります") })
 
         // Omakase never offers it: escaping is a per-decision act,
@@ -672,7 +672,7 @@ class MainActivityTest {
         )
         val omakase = activity.buildOmakaseContent(listOf(safeOne))
         assertTrue(findById(omakase, MainActivity.ID_ESCAPE_BUTTON) == null)
-        assertFalse(allText(omakase).any { it.contains("SSDへ逃がす") })
+        assertFalse(allText(omakase).any { it.contains("SSDにコピーして残す") })
     }
 
     @Test
@@ -687,7 +687,7 @@ class MainActivityTest {
         )
         val sheet = activity.buildEscapeContent(listOf(item))
         val texts = allText(sheet)
-        assertTrue(texts.any { it.contains("逃がし先がまだ決まっていません") })
+        assertTrue(texts.any { it.contains("コピー先がまだ決まっていません") })
         assertTrue(texts.any { it.contains("元はそのまま残ります") })
         assertNotNull(findById(sheet, MainActivity.ID_ESCAPE_PICK_BUTTON))
         assertTrue(findById(sheet, MainActivity.ID_ESCAPE_START_BUTTON) == null)
@@ -695,9 +695,9 @@ class MainActivityTest {
 
     // v0.17 end to end, on the v0.12 duplicate provider (real
     // bytes behind real file descriptors): scan → the copy's
-    // preview → [SSDへ逃がす] → the sheet names the injected
+    // preview → [SSDにコピーして残す] → the sheet names the injected
     // destination → the run copies, verifies, and reports → the
-    // item then wears 「SSDに逃がし済み」.
+    // item then wears 「SSDにコピー済み」.
     @Config(qualifiers = "w411dp-h2000dp")
     @Test
     fun escapeFromPreviewCopiesVerifiesAndMarksTheItem() {
@@ -723,17 +723,17 @@ class MainActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
         val preview = ShadowDialog.getLatestDialog()
         assertNotNull(preview)
-        findButtonWithText(preview!!.window!!.decorView, "SSDへ逃がす")!!.performClick()
+        findButtonWithText(preview!!.window!!.decorView, "SSDにコピーして残す")!!.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         val sheet = ShadowDialog.getLatestDialog()
         assertNotNull(sheet)
         assertTrue("the escape sheet replaces the preview", sheet !== preview)
         val sheetRoot = sheet!!.window!!.decorView
-        assertTrue(allText(sheetRoot).any { it.contains("逃がし先：テストSSD") })
+        assertTrue(allText(sheetRoot).any { it.contains("コピー先：テストSSD") })
 
         findById(sheetRoot, MainActivity.ID_ESCAPE_START_BUTTON)!!.performClick()
         waitFor("escape to finish") {
-            allText(sheetRoot).any { it.contains("逃がせた（照合済み）：1件") }
+            allText(sheetRoot).any { it.contains("コピーできた（確認済み）：1件") }
         }
         // The copy really landed in the destination, byte for byte.
         assertTrue(
@@ -755,7 +755,7 @@ class MainActivityTest {
         assertNotNull(preview2)
         assertTrue(
             "the escaped item now wears its state",
-            allText(preview2!!.window!!.decorView).any { it.contains("SSDに逃がし済み") },
+            allText(preview2!!.window!!.decorView).any { it.contains("SSDにコピー済み") },
         )
     }
 

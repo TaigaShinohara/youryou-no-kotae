@@ -201,11 +201,11 @@ import com.google.android.material.appbar.MaterialToolbar
  * was already there.
  *
  * v0.17 (the user's own proposal, adopted 2026-12-08; fix
- * record docs/FIX_v0.17.md): 「SSDへ逃がす」 — instead of (or
+ * record docs/FIX_v0.17.md): 「SSDにコピーして残す」 — instead of (or
  * before) trashing a candidate, copy it to the folder the user
  * picked on external storage (SAF), verify the copy by size +
  * SHA-256 read back from the destination, and remember it. Only
- * a verified copy counts: the item then wears a 「SSDに逃がし
+ * a verified copy counts: the item then wears a 「SSDにコピー
  * 済み」 chip and the confirm sheet stops demanding its
  * no-backup warning, because that warning's premise is no
  * longer true. Entries are the preview (one item) and the
@@ -1236,7 +1236,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- escape to SSD (v0.17) -------------------------------------------
     //
-    // 「SSDへ逃がす」: copy picked candidates to the folder the
+    // 「SSDにコピーして残す」: copy picked candidates to the folder the
     // user chose on external storage, verify the copies, and only
     // then offer the (existing, confirm-sheet) trash path for the
     // originals. The feature is the safety policy extended, not a
@@ -1358,16 +1358,16 @@ class MainActivity : AppCompatActivity() {
         escapeBytesText = null
         box.addView(sheetHandle())
         box.addView(
-            styledText("SSDへ逃がす", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText("SSDにコピーして残す", R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val total = escapeItems.sumOf { it.sizeBytes }
         box.addView(bodyText(
-            "${escapeItems.size}件　${CandidateLogic.formatSize(total)} をコピーします。元はそのまま残ります"
+            "${escapeItems.size}件　${CandidateLogic.formatSize(total)} をSSDにコピーします。元のファイルは端末にそのまま残ります"
         ))
         when (val state = escapeDestState()) {
             is EscapeDestState.NotSet -> {
-                box.addView(bodyText("逃がし先がまだ決まっていません"))
+                box.addView(bodyText("コピー先がまだ決まっていません"))
                 val pick = filledButton("フォルダを選ぶ").apply {
                     id = ID_ESCAPE_PICK_BUTTON
                     setOnClickListener { launchEscapeTreePicker() }
@@ -1380,14 +1380,14 @@ class MainActivity : AppCompatActivity() {
                 // in. Say so and stop; never fall back to writing
                 // somewhere else.
                 box.addView(bodyText(
-                    "逃がし先のフォルダにアクセスできません。SSDがつながっているか確かめてください"
+                    "コピー先のフォルダにアクセスできません。SSDがつながっているか確かめてください"
                 ))
                 val pick = filledButton("フォルダを選び直す").apply {
                     id = ID_ESCAPE_PICK_BUTTON
                     setOnClickListener { launchEscapeTreePicker() }
                 }
                 box.addView(pick, matchWrap())
-                val clear = textButton("逃がし先を外す").apply {
+                val clear = textButton("コピー先を外す").apply {
                     setOnClickListener { clearEscapeDest() }
                 }
                 box.addView(clear, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
@@ -1395,7 +1395,7 @@ class MainActivity : AppCompatActivity() {
             is EscapeDestState.Ready -> {
                 box.addView(
                     styledText(
-                        "逃がし先：${state.label}",
+                        "コピー先：${state.label}",
                         R.style.TextAppearance_Youryou_BodyMediumVariant,
                     ).apply {
                         id = ID_ESCAPE_DEST_LINE
@@ -1403,7 +1403,7 @@ class MainActivity : AppCompatActivity() {
                     },
                     matchWrap(),
                 )
-                val start = filledButton("逃がしをはじめる").apply {
+                val start = filledButton("コピーをはじめる").apply {
                     id = ID_ESCAPE_START_BUTTON
                     setOnClickListener { runEscape(state) }
                 }
@@ -1412,11 +1412,11 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
-                val change = textButton("逃がし先を変える").apply {
+                val change = textButton("コピー先を変える").apply {
                     setOnClickListener { launchEscapeTreePicker() }
                 }
                 row.addView(change)
-                val clear = textButton("逃がし先を外す").apply {
+                val clear = textButton("コピー先を外す").apply {
                     setOnClickListener { clearEscapeDest() }
                 }
                 row.addView(clear)
@@ -1436,7 +1436,7 @@ class MainActivity : AppCompatActivity() {
         box.removeAllViews()
         box.addView(sheetHandle())
         box.addView(
-            styledText("逃がしています", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText("コピーしています", R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val status = styledText("", R.style.TextAppearance_Youryou_BodyMedium).apply {
@@ -1501,7 +1501,7 @@ class MainActivity : AppCompatActivity() {
             // v0.18 safety net: the engine answers its own
             // failures per item, but an UNEXPECTED exception on
             // this thread used to kill it silently — the sheet
-            // stayed on 「逃がしています」 forever, non-cancelable,
+            // stayed on 「コピーしています」 forever, non-cancelable,
             // with escapeRunning stuck true. The net below lands
             // the run in the result phase with whatever outcomes
             // exist (verified ones are recorded there as usual)
@@ -1520,7 +1520,7 @@ class MainActivity : AppCompatActivity() {
                 for (c in items) {
                     outcomes += EscapeOutcome.Failed(
                         EscapeItem(c.uriString, c.name, c.sizeBytes),
-                        "逃がし先にアクセスできませんでした",
+                        "コピー先にアクセスできませんでした",
                     )
                 }
             } else {
@@ -1657,7 +1657,7 @@ class MainActivity : AppCompatActivity() {
         escapeBytesText = null
         box.addView(sheetHandle())
         box.addView(
-            styledText("逃がし終わり", R.style.TextAppearance_Youryou_HeadlineSmall)
+            styledText("コピーが終わりました", R.style.TextAppearance_Youryou_HeadlineSmall)
                 .apply { setPadding(0, dp(4), 0, dp(8)) }
         )
         val byUri = escapeItems.associateBy { it.uriString }
@@ -1666,13 +1666,13 @@ class MainActivity : AppCompatActivity() {
         val verified = outcomes.filterIsInstance<EscapeOutcome.Verified>()
         if (verified.isNotEmpty()) {
             box.addView(bodyText(
-                "逃がせた（照合済み）：${verified.size}件　" +
+                "コピーできた（確認済み）：${verified.size}件　" +
                     CandidateLogic.formatSize(verified.sumOf { sizeOf(it) })
             ))
         }
         val already = outcomes.filterIsInstance<EscapeOutcome.AlreadyThere>()
         if (already.isNotEmpty()) {
-            box.addView(bodyText("同じものが、もう逃がし先にありました：${already.size}件"))
+            box.addView(bodyText("同じものが、もうコピー先にありました：${already.size}件"))
         }
         val failed = outcomes.filterIsInstance<EscapeOutcome.Failed>()
         if (failed.isNotEmpty()) {
@@ -1702,13 +1702,13 @@ class MainActivity : AppCompatActivity() {
             // removed (the drive vanished mid-cleanup). It is NOT
             // counted as escaped anywhere — this line is the whole
             // of its existence in the app.
-            box.addView(bodyText("作りかけのコピーが${partials}件、逃がし先に残っています"))
+            box.addView(bodyText("作りかけのコピーが${partials}件、コピー先に残っています"))
         }
         if (verifiedItems.isNotEmpty()) {
             // The way onward for the originals: the EXISTING
             // confirm sheet (its own checks, its own action) —
             // escaping never becomes a side door into the trash.
-            val toTrash = filledButton("逃がせた分をゴミ箱へ").apply {
+            val toTrash = filledButton("コピーできた分をゴミ箱へ").apply {
                 id = ID_ESCAPE_TOTRASH_BUTTON
                 setOnClickListener {
                     escapeDialog?.dismiss()
@@ -2660,8 +2660,8 @@ class MainActivity : AppCompatActivity() {
             // at load; an item whose file changed since its
             // escape does not wear it.
             val ssdChip = Chip(this).apply {
-                text = "✓ SSDに逃がし済み"
-                contentDescription = "SSDに逃がし済み（照合済み）"
+                text = "✓ SSDにコピー済み"
+                contentDescription = "SSDにコピー済み（確認済み）"
                 isClickable = false
                 isFocusable = false
                 chipBackgroundColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
@@ -3040,7 +3040,7 @@ class MainActivity : AppCompatActivity() {
         // escape sheet takes it from here; this sheet's own
         // warning state does not follow (escaping risks nothing
         // the warning guards).
-        val escapeBtn = outlinedButton("SSDへ逃がす").apply {
+        val escapeBtn = outlinedButton("SSDにコピーして残す").apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
                 confirmDialog?.dismiss()
@@ -3159,7 +3159,7 @@ class MainActivity : AppCompatActivity() {
         // It is offered for originals too: escaping is a copy, not
         // a removal, so the "originals are never targets" rule
         // (which is about the trash) does not apply to it.
-        val escape = outlinedButton("SSDへ逃がす").apply {
+        val escape = outlinedButton("SSDにコピーして残す").apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
                 previewDialog?.dismiss()

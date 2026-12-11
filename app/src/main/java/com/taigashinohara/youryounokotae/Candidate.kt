@@ -66,7 +66,7 @@ data class Candidate(
      *  no trash action. */
     val isDupOriginal: Boolean = false,
     /** A verified copy of this item sits in the escape
-     *  destination the user picked (v0.17, 「SSDへ逃がす」). Set
+     *  destination the user picked (v0.17, 「SSDにコピーして残す」). Set
      *  only from the app's own escape records (EscapeRecords),
      *  whose verification — size + SHA-256 read back from the
      *  destination — happened at escape time; never inferred from

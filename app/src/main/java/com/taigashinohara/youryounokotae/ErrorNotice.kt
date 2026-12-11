@@ -93,11 +93,11 @@ object ErrorMessages {
         ErrorKind.RECORD_SAVE_FAILED ->
             "記録を保存できませんでした。前の状態のままです"
         ErrorKind.ESCAPE_RECORD_SAVE_FAILED ->
-            "コピーはできましたが、逃がし済みの記録を保存できませんでした"
+            "コピーはできましたが、コピー済みの記録を保存できませんでした"
         ErrorKind.ESCAPE_RUN_FAILED ->
-            "逃がしが途中で止まりました。できた分だけ結果に残しています"
+            "コピーが途中で止まりました。できた分だけ結果に残しています"
         ErrorKind.DESTINATION_SAVE_FAILED ->
-            "逃がし先を保存できませんでした。次回また選んでください"
+            "コピー先を保存できませんでした。次回また選んでください"
     }
 
     /**
