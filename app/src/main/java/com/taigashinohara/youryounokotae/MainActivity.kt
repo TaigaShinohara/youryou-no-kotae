@@ -291,6 +291,7 @@ class MainActivity : AppCompatActivity() {
         const val ID_ESCAPE_PROGRESS = 1029
         const val ID_ESCAPE_STATUS = 1030
         const val ID_ESCAPE_TOTRASH_BUTTON = 1031
+        const val ID_SCAN_CANCEL_BUTTON = 1032
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -311,6 +312,10 @@ class MainActivity : AppCompatActivity() {
     private var hasScanned = false
     /** A scan is running on its background thread (v0.10). */
     private var scanning = false
+    /** Bumped by every scan start and by a cancel (M7): a scan whose
+     *  generation no longer matches is stale, and its result is dropped
+     *  so an interrupted scan never changes what the user sees. */
+    private var scanGeneration = 0
     /** A scan was asked for while permission was missing; run it as
      *  soon as the permission lands (v0.10). */
     private var scanAfterPermission = false
@@ -926,6 +931,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         scanning = true
+        val generation = ++scanGeneration
         showScanning()
         // The wide grant is read as the scan starts: a grant given
         // in the OS settings applies from the next scan on (v0.13).
@@ -942,7 +948,7 @@ class MainActivity : AppCompatActivity() {
                     // collection itself — the scan's speed is the
                     // scan's own, exactly as before.
                     runOnUiThread {
-                        if (scanning) updateScanProgress(progress)
+                        if (scanning && generation == scanGeneration) updateScanProgress(progress)
                     }
                 }
             } catch (e: Exception) { null }
@@ -950,6 +956,9 @@ class MainActivity : AppCompatActivity() {
             // without usage access this is the empty list.
             val loadedUnused = loadUnusedApps()
             runOnUiThread {
+                // M7: a scan the user cancelled lands here too; its result
+                // is dropped and the screen it left stays as it was.
+                if (generation != scanGeneration) return@runOnUiThread
                 scanning = false
                 stopScanPresentation()
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -979,6 +988,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    /** Stop the scan from the user's side (M7). The background read
+     *  cannot be interrupted, so its late result is discarded by
+     *  generation; the screen goes back to what it showed before. */
+    private fun cancelScan() {
+        if (!scanning) return
+        scanGeneration++
+        scanning = false
+        stopScanPresentation()
+        if (hasScanned) showDetail() else showNow()
+        showSnack("スキャンをやめたよ")
     }
 
     /** Whether motion is allowed right now (v0.16): the OS
@@ -1073,6 +1094,13 @@ class MainActivity : AppCompatActivity() {
         }
         scanProgressBar = bar
         col.addView(bar, matchWrap())
+        // M7: the scan can be stopped here, like the escape copy's
+        // 「キャンセル」. Stopping keeps the screen and results as they were.
+        val cancel = outlinedButton("キャンセル").apply {
+            id = ID_SCAN_CANCEL_BUTTON
+            setOnClickListener { cancelScan() }
+        }
+        col.addView(cancel, matchWrap().apply { topMargin = dp(16) })
         setContent(col)
         startScanAnimations(glow, character)
     }
