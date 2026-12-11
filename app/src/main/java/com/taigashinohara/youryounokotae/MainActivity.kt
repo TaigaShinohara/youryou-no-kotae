@@ -3001,6 +3001,9 @@ class MainActivity : AppCompatActivity() {
         col.addView(bodyText("30日は復元できます。"))
 
         val trashBtn = filledButton("ゴミ箱へ入れる")
+        // M4: a disabled button cannot be tapped, so the reason sits
+        // right above it, shown only while it is disabled.
+        val gateHint = bodyText("上の警告にチェックを入れると押せます")
 
         // The single action on this sheet is moving to the trash. There
         // is deliberately no permanent-delete action: concept v3 removed
@@ -3012,17 +3015,21 @@ class MainActivity : AppCompatActivity() {
         refreshActions = {
             trashBtn.isEnabled =
                 CandidateLogic.canProceed(items, warningCheck?.isChecked ?: true, excludeRisky)
+            gateHint.visibility = if (trashBtn.isEnabled) View.GONE else View.VISIBLE
         }
+        refreshActions()
         trashBtn.setOnClickListener {
+            // The button is disabled until the gate opens, so this check
+            // only guards the rule itself; no message is needed (M4).
             val checked = warningCheck?.isChecked ?: true
             if (!CandidateLogic.canProceed(items, checked, excludeRisky)) {
-                showSnack("先にチェックを入れてください（または、この分だけ外す）")
                 return@setOnClickListener
             }
             val targets = if (excludeRisky) safe else items
             confirmDialog?.dismiss()
             launchTrash(targets)
         }
+        col.addView(gateHint, matchWrap())
         col.addView(trashBtn, matchWrap())
         // The other decision on this sheet (v0.17): escape the
         // picked items to the SSD instead of trashing them. It
