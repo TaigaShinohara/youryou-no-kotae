@@ -22,6 +22,10 @@
     <color name="cat_on_archive">#33093B</color>
     <color name="cat_other_file">#90A4AE</color>
     <color name="cat_on_other_file">#14232B</color>
+    <color name="cat_screen_recording">#4DD0E1</color>
+    <color name="cat_on_screen_recording">#00363A</color>
+    <color name="cat_messenger_media">#FFB74D</color>
+    <color name="cat_on_messenger_media">#3E2200</color>
 
     <!-- The companion's pinned body color, dark (v0.15). -->
     <color name="character_body">#004F53</color>

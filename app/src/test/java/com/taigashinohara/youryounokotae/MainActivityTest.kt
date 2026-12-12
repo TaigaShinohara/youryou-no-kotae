@@ -1516,6 +1516,57 @@ class MainActivityTest {
         assertTrue(allText(root).any { it.contains("コピー側をまとめて選ぶ") })
         assertNull(findById(root, MainActivity.ID_CONFIRM_BAR))
     }
+
+    @Test
+    fun screenRecordingAndMessengerMediaAreStageBAndFilterableByFolder() {
+        grantMediaPermissions()
+        Robolectric.buildContentProvider(FakePhase2Provider::class.java).create("media")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.findViewById<View>(android.R.id.content)
+
+        findById(root, MainActivity.ID_SCAN_BUTTON)!!.performClick()
+        waitFor("scan to land on Detail") {
+            allText(root).any { it.contains("画面録画") }
+        }
+        assertTrue(allText(root).any { it.contains("SNS・トーク保存") })
+        assertNull(findById(root, MainActivity.ID_OMAKASE_BUTTON))
+
+        findByContentDescription(root, "SNS・トーク保存")!!.performClick()
+        layoutRoot(root)
+        val initialTexts = allText(root)
+        assertTrue(initialTexts.any { it.contains("line_photo.jpg") })
+        assertTrue(initialTexts.any { it.contains("discord_photo.jpg") })
+        assertFalse(initialTexts.any { it.contains("tiny_sticker.png") })
+        assertNotNull(findById(root, MainActivity.ID_FOLDER_FILTER_ROW))
+
+        findByContentDescription(root, "フォルダ絞り込み：Pictures/LINE")!!.performClick()
+        layoutRoot(root)
+        val filteredTexts = allText(root)
+        assertTrue(filteredTexts.any { it.contains("line_photo.jpg") })
+        assertFalse(filteredTexts.any { it.contains("discord_photo.jpg") })
+    }
+
+    @Test
+    fun confirmSheetShowsCategoryBreakdownSummary() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val items = listOf(
+            Candidate(
+                "content://x/1", "app.apk", CandidateCategory.INSTALLER,
+                50_000_000L, 0L, BackupStatus.CONFIRMED, "インストーラ",
+            ),
+            Candidate(
+                "content://x/2", "shot.png", CandidateCategory.SCREENSHOT,
+                4_000_000L, 0L, BackupStatus.CONFIRMED, "スクショ",
+            ),
+        )
+        val sheet = activity.buildConfirmContent(items)
+        val summary = findById(sheet, MainActivity.ID_CONFIRM_SUMMARY) as TextView?
+        assertNotNull(summary)
+        val text = summary!!.text.toString()
+        assertTrue(text.contains("選択中：2件（54 MB）"))
+        assertTrue(text.contains("インストーラ 1件（50 MB）"))
+        assertTrue(text.contains("スクショ 1件（4 MB）"))
+    }
 }
 
 /**
@@ -1639,6 +1690,64 @@ class FakeExpiringTrashProvider : ContentProvider() {
                     nowSec + TimeUnit.DAYS.toSeconds(3),
                 ),
             )
+        }
+        return cursor
+    }
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor = query(uri, projection, null, null, null)
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(
+        uri: Uri, values: ContentValues?, selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+}
+
+/** Provider serving a screen recording video and SNS/messenger images
+ *  across two folders (plus a tiny <1MB image that must be ignored). */
+class FakePhase2Provider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val cursor = MatrixCursor(
+            arrayOf("_id", "_display_name", "_size", "date_added", "relative_path"),
+        )
+        val oldSec = System.currentTimeMillis() / 1000 - TimeUnit.DAYS.toSeconds(30)
+        when {
+            uri.toString().contains("/video/") -> {
+                cursor.addRow(
+                    arrayOf<Any>(
+                        10L, "Screen_Recording_2025.mp4", 35_000_000L,
+                        oldSec, "Movies/Screen recordings/",
+                    ),
+                )
+            }
+            uri.toString().contains("/images/") -> {
+                cursor.addRow(
+                    arrayOf<Any>(
+                        11L, "line_photo.jpg", 3_000_000L, oldSec, "Pictures/LINE/",
+                    ),
+                )
+                cursor.addRow(
+                    arrayOf<Any>(
+                        12L, "discord_photo.jpg", 2_000_000L, oldSec, "Pictures/Discord/",
+                    ),
+                )
+                cursor.addRow(
+                    arrayOf<Any>(
+                        13L, "tiny_sticker.png", 50_000L, oldSec, "Pictures/LINE/",
+                    ),
+                )
+            }
         }
         return cursor
     }

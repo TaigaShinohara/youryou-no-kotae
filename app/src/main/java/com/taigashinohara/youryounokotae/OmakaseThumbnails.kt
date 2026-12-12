@@ -126,8 +126,11 @@ class ThumbnailLoader(private val resolver: ContentResolver) {
  *  arrives — a row is never blank. */
 fun kindIconRes(category: CandidateCategory): Int = when (category) {
     CandidateCategory.INSTALLER -> R.drawable.ic_kind_installer
-    CandidateCategory.SCREENSHOT, CandidateCategory.LARGE_PHOTO -> R.drawable.ic_kind_image
-    CandidateCategory.LARGE_VIDEO -> R.drawable.ic_kind_video
+    CandidateCategory.SCREENSHOT,
+    CandidateCategory.LARGE_PHOTO,
+    CandidateCategory.MESSENGER_MEDIA -> R.drawable.ic_kind_image
+    CandidateCategory.LARGE_VIDEO,
+    CandidateCategory.SCREEN_RECORDING -> R.drawable.ic_kind_video
     CandidateCategory.OLD_DOWNLOAD -> R.drawable.ic_kind_download
     CandidateCategory.DUPLICATE -> R.drawable.ic_kind_duplicate
     CandidateCategory.DOCUMENT -> R.drawable.ic_kind_document

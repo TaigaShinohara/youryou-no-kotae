@@ -18,6 +18,8 @@ enum class CandidateCategory(val label: String, val hasBackupConcept: Boolean) {
     INSTALLER("インストーラ", false),
     SCREENSHOT("スクショ", false),
     OLD_DOWNLOAD("古いダウンロード", false),
+    SCREEN_RECORDING("画面録画", true),
+    MESSENGER_MEDIA("SNS・トーク保存", true),
     LARGE_VIDEO("大容量動画", true),
     LARGE_PHOTO("大きな写真", true),
     DUPLICATE("重複の可能性", true),
@@ -381,6 +383,91 @@ object CandidateLogic {
             .thenByDescending { it.sizeBytes }
             .thenBy { it.name }
 
+    private val MESSENGER_FOLDERS = setOf(
+        "line", "whatsapp", "whatsapp images", "whatsapp video",
+        "telegram", "telegram images", "telegram video",
+        "discord", "messenger", "kakaotalk", "wechat",
+        "twitter", "instagram", "tiktok", "snapchat",
+    )
+
+    /** True when a video looks like a device screen recording by
+     *  folder name or common Android filename prefix (Phase 2). */
+    fun isScreenRecording(name: String, relativePath: String): Boolean {
+        val p = relativePath.lowercase()
+        if ((p.contains("screen") && (p.contains("record") || p.contains("capture"))) ||
+            p.contains("画面録画")
+        ) return true
+        val n = name.lowercase()
+        return n.startsWith("screen_recording") ||
+            n.startsWith("screenrecording") ||
+            n.startsWith("screenrecorder") ||
+            n.startsWith("screen-") ||
+            n.startsWith("svid_")
+    }
+
+    /** True when a media item sits in a known SNS or messenger save
+     *  folder (e.g. Pictures/LINE/, WhatsApp Images/) (Phase 2). */
+    fun isMessengerMediaPath(relativePath: String): Boolean {
+        if (relativePath.isBlank()) return false
+        for (rawSeg in relativePath.split('/', '\\')) {
+            val seg = rawSeg.trim().lowercase()
+            if (seg.isNotEmpty() && seg in MESSENGER_FOLDERS) return true
+        }
+        return false
+    }
+
+    /** Top distinct folders in [items] for the Detail category
+     *  folder filter bar. Returns empty when fewer than 2 distinct
+     *  folders exist so single-folder lists stay uncluttered. */
+    fun topFolders(items: List<Candidate>, maxFolders: Int = 5): List<String> {
+        val counts = HashMap<String, Int>()
+        for (c in items) {
+            val f = formatFolder(c.relativePath)
+            if (f.isNotEmpty()) counts[f] = (counts[f] ?: 0) + 1
+        }
+        if (counts.size < 2) return emptyList()
+        return counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(maxFolders)
+            .map { it.key }
+    }
+
+    /** Filters [items] to those in [folder], or returns [items]
+     *  unchanged when [folder] is null or blank. */
+    fun filterByFolder(items: List<Candidate>, folder: String?): List<Candidate> {
+        if (folder.isNullOrBlank()) return items
+        return items.filter { formatFolder(it.relativePath) == folder }
+    }
+
+    /** Per-category summary for confirm and omakase sheets (Phase 2). */
+    data class CategoryBreakdown(
+        val category: CandidateCategory,
+        val label: String,
+        val count: Int,
+        val totalBytes: Long,
+    )
+
+    fun breakdownByCategory(items: List<Candidate>): List<CategoryBreakdown> {
+        if (items.isEmpty()) return emptyList()
+        val grouped = items.groupBy { it.category }
+        val out = ArrayList<CategoryBreakdown>(grouped.size)
+        for (cat in CandidateCategory.entries) {
+            val group = grouped[cat] ?: continue
+            out += CategoryBreakdown(
+                category = cat,
+                label = categoryLabel(cat, group),
+                count = group.size,
+                totalBytes = group.sumOf { it.sizeBytes },
+            )
+        }
+        return out
+    }
+
+    fun formatBreakdownLine(items: List<Candidate>): String =
+        breakdownByCategory(items).joinToString("・") {
+            "${it.label} ${it.count}件（${formatSize(it.totalBytes)}）"
+        }
+
     fun omakaseEmptyLine(all: List<Candidate>, keptUris: Set<String>): String {
         val active = activeItems(all, keptUris)
         if (active.isEmpty()) return "残したものだけが、残っているよ"
@@ -388,6 +475,8 @@ object CandidateLogic {
             return "最近のスクショ（${RECENT_SCREENSHOT_DAYS}日以内）は、1件ずつ確認してね"
         }
         val mediaKinds = setOf(
+            CandidateCategory.SCREEN_RECORDING,
+            CandidateCategory.MESSENGER_MEDIA,
             CandidateCategory.LARGE_PHOTO,
             CandidateCategory.LARGE_VIDEO,
             CandidateCategory.DUPLICATE,

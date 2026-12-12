@@ -73,6 +73,10 @@
     <color name="cat_on_archive">#FFFFFF</color>
     <color name="cat_other_file">#455A64</color>
     <color name="cat_on_other_file">#FFFFFF</color>
+    <color name="cat_screen_recording">#006064</color>
+    <color name="cat_on_screen_recording">#FFFFFF</color>
+    <color name="cat_messenger_media">#8D4E00</color>
+    <color name="cat_on_messenger_media">#FFFFFF</color>
 
     <!--
       The companion's body color (v0.15): the seed scheme's

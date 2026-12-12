@@ -34,6 +34,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
     companion object {
         val LARGE_VIDEO_BYTES = 200_000_000L
         val LARGE_PHOTO_BYTES = 20_000_000L
+        val MESSENGER_MEDIA_MIN_BYTES = 1_000_000L
         val OLD_DOWNLOAD_DAYS = 180L
 
         /** Scan progress is reported every this many read rows
@@ -417,6 +418,15 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                             "スクリーンショットです"
                         }
                     }
+                    item.isVideo && item.size > 0L &&
+                        CandidateLogic.isScreenRecording(item.name, item.path) -> {
+                        category = CandidateCategory.SCREEN_RECORDING
+                        reason = if (CandidateLogic.isRecentScreenshot(item.dateAddedSec, nowSec)) {
+                            "最近の画面録画（${CandidateLogic.RECENT_SCREENSHOT_DAYS}日以内）"
+                        } else {
+                            "画面録画です"
+                        }
+                    }
                     item.isVideo && item.size >= LARGE_VIDEO_BYTES -> {
                         category = CandidateCategory.LARGE_VIDEO
                         // No size here: the card's chip already shows it
@@ -430,6 +440,12 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     isImageCollection && item.size >= LARGE_PHOTO_BYTES -> {
                         category = CandidateCategory.LARGE_PHOTO
                         reason = "大きな写真です"
+                    }
+                    (isImageCollection || item.isVideo) &&
+                        CandidateLogic.isMessengerMediaPath(item.path) &&
+                        ((item.isVideo && item.size > 0L) || item.size >= MESSENGER_MEDIA_MIN_BYTES) -> {
+                        category = CandidateCategory.MESSENGER_MEDIA
+                        reason = "SNS・メッセージアプリから保存されたファイルです"
                     }
                     // The wide scan (v0.13): a non-media file none of
                     // the media rules claimed. WideScanLogic decides —

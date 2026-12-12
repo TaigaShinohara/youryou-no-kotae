@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -295,6 +296,8 @@ class MainActivity : AppCompatActivity() {
         const val ID_CARD_META = 1033
         const val ID_TRASH_EXPIRY = 1034
         const val ID_DUP_GROUP_SELECT = 1035
+        const val ID_FOLDER_FILTER_ROW = 1036
+        const val ID_CONFIRM_SUMMARY = 1037
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -2431,11 +2434,21 @@ class MainActivity : AppCompatActivity() {
         val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var currentItems = items
         var maxSizeBytes = items.maxOfOrNull { it.sizeBytes } ?: 0L
+        var selectedFolder: String? = null
+        val folders = CandidateLogic.topFolders(items)
+        fun visibleItems(): List<Candidate> = CandidateLogic.filterByFolder(currentItems, selectedFolder)
         if (cat == CandidateCategory.DUPLICATE) {
             lateinit var groupAdapter: RecycledViewAdapter<DuplicateLogic.DuplicateGroup>
-            rootLayout.addView(sortRow {
-                groupAdapter.submit(DuplicateLogic.groupedForDisplay(currentItems, detailSort))
-            })
+            fun resubmit() {
+                groupAdapter.submit(DuplicateLogic.groupedForDisplay(visibleItems(), detailSort))
+            }
+            rootLayout.addView(sortRow { resubmit() })
+            if (folders.isNotEmpty()) {
+                rootLayout.addView(folderFilterRow(folders, { selectedFolder }) { chosen ->
+                    selectedFolder = chosen
+                    resubmit()
+                })
+            }
             fun refresh() {
                 val kept = keptUris()
                 val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
@@ -2444,12 +2457,15 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 currentItems = fresh
+                if (selectedFolder != null && CandidateLogic.filterByFolder(fresh, selectedFolder).isEmpty()) {
+                    selectedFolder = null
+                }
                 maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
-                groupAdapter.submit(DuplicateLogic.groupedForDisplay(fresh, detailSort))
+                resubmit()
                 refreshConfirmBar(confirmSlot)
             }
             groupAdapter = RecycledViewAdapter(
-                DuplicateLogic.groupedForDisplay(items, detailSort)
+                DuplicateLogic.groupedForDisplay(visibleItems(), detailSort)
             ) { group ->
                 duplicateGroupCard(group, maxSizeBytes) { refresh() }
             }
@@ -2459,12 +2475,19 @@ class MainActivity : AppCompatActivity() {
             )
         } else {
             lateinit var adapter: RecycledViewAdapter<Candidate>
+            fun resubmit() {
+                adapter.submit(CandidateLogic.sortedFor(detailSort, visibleItems()))
+            }
             // Ordering (v0.12, gap U1): one quiet chip row — the order
             // changes, nothing else does. Sorting updates the adapter in
             // place without tearing down the RecyclerView.
-            rootLayout.addView(sortRow {
-                adapter.submit(CandidateLogic.sortedFor(detailSort, currentItems))
-            })
+            rootLayout.addView(sortRow { resubmit() })
+            if (folders.isNotEmpty()) {
+                rootLayout.addView(folderFilterRow(folders, { selectedFolder }) { chosen ->
+                    selectedFolder = chosen
+                    resubmit()
+                })
+            }
             // The cards live in a RecyclerView (v0.16): this list is
             // where the device-scale categories land — 62,702 old
             // downloads on the user's device — and building every card
@@ -2484,11 +2507,14 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 currentItems = fresh
+                if (selectedFolder != null && CandidateLogic.filterByFolder(fresh, selectedFolder).isEmpty()) {
+                    selectedFolder = null
+                }
                 maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
-                adapter.submit(CandidateLogic.sortedFor(detailSort, fresh))
+                resubmit()
                 refreshConfirmBar(confirmSlot)
             }
-            adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, items)) { c ->
+            adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, visibleItems())) { c ->
                 candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes) { refresh() }
             }
             rootLayout.addView(
@@ -2603,6 +2629,50 @@ class MainActivity : AppCompatActivity() {
             )
         }
         return row
+    }
+
+    /** Quiet horizontal folder-filter chip row (Phase 2), shown only
+     *  when a category spans 2+ folders. */
+    private fun folderFilterRow(
+        folders: List<String>,
+        currentSelection: () -> String?,
+        onSelect: (String?) -> Unit,
+    ): View {
+        val row = LinearLayout(this).apply {
+            id = ID_FOLDER_FILTER_ROW
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        val options: List<Pair<String?, String>> = listOf(null to "すべて") + folders.map { it to it }
+        val chips = ArrayList<Pair<String?, Chip>>(options.size)
+        for ((index, pair) in options.withIndex()) {
+            val (folderVal, label) = pair
+            val chip = Chip(this).apply {
+                text = label
+                isCheckable = true
+                isChecked = currentSelection() == folderVal
+                isCheckedIconVisible = true
+                contentDescription = "フォルダ絞り込み：$label"
+                setOnClickListener {
+                    if (currentSelection() != folderVal) {
+                        for ((f, c) in chips) c.isChecked = (f == folderVal)
+                        onSelect(folderVal)
+                    } else {
+                        isChecked = true
+                    }
+                }
+            }
+            chips += folderVal to chip
+            row.addView(
+                chip,
+                wrapWrap().apply { if (index > 0) marginStart = dp(8) },
+            )
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
     }
 
     private fun showFreed() {
@@ -3042,12 +3112,9 @@ class MainActivity : AppCompatActivity() {
                 R.style.TextAppearance_Youryou_HeadlineSmall,
             ).apply { setPadding(0, dp(4), 0, dp(8)) }
         )
-        // Per-kind breakdown (UX-03(b)): what kinds of things these
-        // are, without listing every name.
-        val byCategory = targets.groupBy { it.category }
-        for (cat in CandidateCategory.entries) {
-            val items = byCategory[cat] ?: continue
-            col.addView(bodyText("・${cat.label}　${items.size}件"))
+        // Per-kind breakdown (UX-03(b) + Phase 2): kind, count and subtotal.
+        for (b in CandidateLogic.breakdownByCategory(targets)) {
+            col.addView(bodyText("・${b.label}　${b.count}件（${CandidateLogic.formatSize(b.totalBytes)}）"))
         }
         // The reassurance names the deadline, like the manual sheet
         // (UX-07): 30 days in the OS trash, restorable until then.
@@ -3116,6 +3183,20 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(24), dp(8), dp(24), dp(24))
         }
         col.addView(sheetHandle())
+        val totalSize = CandidateLogic.formatSize(items.sumOf { it.sizeBytes })
+        val breakdown = if (items.size > 1) CandidateLogic.formatBreakdownLine(items) else ""
+        val summaryText = if (breakdown.isNotEmpty()) {
+            "選択中：${items.size}件（$totalSize）\n$breakdown"
+        } else {
+            "選択中：${items.size}件（$totalSize）"
+        }
+        col.addView(
+            styledText(summaryText, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                id = ID_CONFIRM_SUMMARY
+                setPadding(0, dp(4), 0, dp(8))
+            },
+            matchWrap(),
+        )
         // No 「ゴミ箱へ入れるもの」 heading: it only restated the
         // ［ゴミ箱へ入れる］ action below (the omakase sheet has no
         // heading either — its total is the headline). Duplicate

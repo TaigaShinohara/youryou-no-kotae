@@ -40,6 +40,8 @@ object CategoryColors {
         CandidateCategory.DOCUMENT -> R.color.cat_document
         CandidateCategory.ARCHIVE -> R.color.cat_archive
         CandidateCategory.OTHER_FILE -> R.color.cat_other_file
+        CandidateCategory.SCREEN_RECORDING -> R.color.cat_screen_recording
+        CandidateCategory.MESSENGER_MEDIA -> R.color.cat_messenger_media
     }
 
     /** Ink color resource for text drawn on [fillRes]'s color. */
@@ -53,5 +55,7 @@ object CategoryColors {
         CandidateCategory.DOCUMENT -> R.color.cat_on_document
         CandidateCategory.ARCHIVE -> R.color.cat_on_archive
         CandidateCategory.OTHER_FILE -> R.color.cat_on_other_file
+        CandidateCategory.SCREEN_RECORDING -> R.color.cat_on_screen_recording
+        CandidateCategory.MESSENGER_MEDIA -> R.color.cat_on_messenger_media
     }
 }
