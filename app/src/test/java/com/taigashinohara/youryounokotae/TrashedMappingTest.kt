@@ -62,4 +62,37 @@ class TrashedMappingTest {
         assertEquals(CandidateCategory.LARGE_PHOTO, trashed.first { it.name == "photo.jpg" }.category)
         assertEquals(CandidateCategory.LARGE_VIDEO, trashed.first { it.name == "movie.mp4" }.category)
     }
+
+    @Test
+    fun trashedCandidatesPreserveRelativePathAndExpiry() {
+        val expires = 1_750_000_000L
+        val photo = MediaStoreRepository.RawItem(
+            uri = Uri.parse("content://media/external/images/media/10"),
+            name = "trip.jpg",
+            size = 25_000_000L,
+            dateAddedSec = 1_740_000_000L,
+            path = "DCIM/Camera/",
+            isVideo = false,
+            dateExpiresSec = expires,
+        )
+        val doc = MediaStoreRepository.RawItem(
+            uri = Uri.parse("content://media/external/file/11"),
+            name = "report.pdf",
+            size = 15_000_000L,
+            dateAddedSec = 1_740_000_000L,
+            path = "Documents/",
+            isVideo = false,
+            mimeType = "application/pdf",
+            dateExpiresSec = expires + 86_400L,
+        )
+        val mediaMapped = MediaStoreRepository.trashedCandidates(
+            images = listOf(photo), videos = emptyList(), downloads = emptyList(),
+        ).single()
+        assertEquals("DCIM/Camera/", mediaMapped.relativePath)
+        assertEquals(expires, mediaMapped.dateExpiresSec)
+
+        val wideMapped = MediaStoreRepository.wideTrashedCandidates(listOf(doc)).single()
+        assertEquals("Documents/", wideMapped.relativePath)
+        assertEquals(expires + 86_400L, wideMapped.dateExpiresSec)
+    }
 }

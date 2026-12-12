@@ -292,6 +292,9 @@ class MainActivity : AppCompatActivity() {
         const val ID_ESCAPE_STATUS = 1030
         const val ID_ESCAPE_TOTRASH_BUTTON = 1031
         const val ID_SCAN_CANCEL_BUTTON = 1032
+        const val ID_CARD_META = 1033
+        const val ID_TRASH_EXPIRY = 1034
+        const val ID_DUP_GROUP_SELECT = 1035
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -2428,46 +2431,138 @@ class MainActivity : AppCompatActivity() {
         val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var currentItems = items
         var maxSizeBytes = items.maxOfOrNull { it.sizeBytes } ?: 0L
-        lateinit var adapter: RecycledViewAdapter<Candidate>
-        // Ordering (v0.12, gap U1): one quiet chip row — the order
-        // changes, nothing else does. Sorting updates the adapter in
-        // place without tearing down the RecyclerView.
-        rootLayout.addView(sortRow {
-            adapter.submit(CandidateLogic.sortedFor(detailSort, currentItems))
-        })
-        // The cards live in a RecyclerView (v0.16): this list is
-        // where the device-scale categories land — 62,702 old
-        // downloads on the user's device — and building every card
-        // at once is what killed the app (docs/FIX_v0.16.md). The
-        // adapter's data holds every item; only the visible
-        // window of cards ever exists. Only undecided items here:
-        // keeping one moves it to the kept list at the end of
-        // Detail (UX-05), it does not stay in place.
-        // After a keep / pick, re-derive only this category's list and
-        // rebind the window in place: the screen is not rebuilt, so
-        // the scroll position survives the action.
-        fun refresh() {
-            val kept = keptUris()
-            val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
-            if (fresh.isEmpty()) {
-                showDetail()
-                return
+        if (cat == CandidateCategory.DUPLICATE) {
+            lateinit var groupAdapter: RecycledViewAdapter<DuplicateLogic.DuplicateGroup>
+            rootLayout.addView(sortRow {
+                groupAdapter.submit(DuplicateLogic.groupedForDisplay(currentItems, detailSort))
+            })
+            fun refresh() {
+                val kept = keptUris()
+                val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
+                if (fresh.isEmpty()) {
+                    showDetail()
+                    return
+                }
+                currentItems = fresh
+                maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
+                groupAdapter.submit(DuplicateLogic.groupedForDisplay(fresh, detailSort))
+                refreshConfirmBar(confirmSlot)
             }
-            currentItems = fresh
-            maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
-            adapter.submit(CandidateLogic.sortedFor(detailSort, fresh))
-            refreshConfirmBar(confirmSlot)
+            groupAdapter = RecycledViewAdapter(
+                DuplicateLogic.groupedForDisplay(items, detailSort)
+            ) { group ->
+                duplicateGroupCard(group, maxSizeBytes) { refresh() }
+            }
+            rootLayout.addView(
+                recycledList(groupAdapter),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            )
+        } else {
+            lateinit var adapter: RecycledViewAdapter<Candidate>
+            // Ordering (v0.12, gap U1): one quiet chip row — the order
+            // changes, nothing else does. Sorting updates the adapter in
+            // place without tearing down the RecyclerView.
+            rootLayout.addView(sortRow {
+                adapter.submit(CandidateLogic.sortedFor(detailSort, currentItems))
+            })
+            // The cards live in a RecyclerView (v0.16): this list is
+            // where the device-scale categories land — 62,702 old
+            // downloads on the user's device — and building every card
+            // at once is what killed the app (docs/FIX_v0.16.md). The
+            // adapter's data holds every item; only the visible
+            // window of cards ever exists. Only undecided items here:
+            // keeping one moves it to the kept list at the end of
+            // Detail (UX-05), it does not stay in place.
+            // After a keep / pick, re-derive only this category's list and
+            // rebind the window in place: the screen is not rebuilt, so
+            // the scroll position survives the action.
+            fun refresh() {
+                val kept = keptUris()
+                val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
+                if (fresh.isEmpty()) {
+                    showDetail()
+                    return
+                }
+                currentItems = fresh
+                maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
+                adapter.submit(CandidateLogic.sortedFor(detailSort, fresh))
+                refreshConfirmBar(confirmSlot)
+            }
+            adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, items)) { c ->
+                candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes) { refresh() }
+            }
+            rootLayout.addView(
+                recycledList(adapter),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            )
         }
-        adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, items)) { c ->
-            candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes) { refresh() }
-        }
-        rootLayout.addView(
-            recycledList(adapter),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-        )
         rootLayout.addView(confirmSlot, matchWrap())
         setContentFull(rootLayout)
         refreshConfirmBar(confirmSlot)
+    }
+
+    /**
+     * Visual container grouping a duplicate set's original and copies
+     * together (Phase 1) so folder and date differences can be compared
+     * at a glance. Verified groups offer a quiet toggle to select or
+     * deselect all copies while keeping the original untouched.
+     */
+    private fun duplicateGroupCard(
+        group: DuplicateLogic.DuplicateGroup,
+        maxSizeBytes: Long,
+        onChanged: () -> Unit,
+    ): View {
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(8))
+        }
+        val headerText = if (group.verified) {
+            "重複グループ（確認済み・${group.members.size}件）"
+        } else {
+            "重複の可能性（${group.members.size}件）"
+        }
+        inner.addView(
+            styledText(headerText, R.style.TextAppearance_Youryou_BodyMediumVariant)
+                .apply { setPadding(dp(4), 0, dp(4), dp(6)) },
+            matchWrap(),
+        )
+        if (group.verified && group.copies.isNotEmpty()) {
+            val allCopiesSelected = group.copies.all { selected.containsKey(it.uriString) }
+            val toggle = outlinedButton(
+                if (allCopiesSelected) "コピー側の選択を外す" else "コピー側をまとめて選ぶ"
+            ).apply {
+                id = ID_DUP_GROUP_SELECT
+                setOnClickListener {
+                    if (allCopiesSelected) {
+                        for (copy in group.copies) selected.remove(copy.uriString)
+                    } else {
+                        for (copy in group.copies) selected[copy.uriString] = copy
+                    }
+                    onChanged()
+                }
+            }
+            inner.addView(
+                toggle,
+                wrapWrap().apply { setMargins(dp(4), 0, dp(4), dp(4)) },
+            )
+        }
+        for (member in group.members) {
+            inner.addView(
+                candidateCard(member, isKept = false, maxSizeBytes = maxSizeBytes, onChanged = onChanged)
+            )
+        }
+        val card = MaterialCardView(this).apply {
+            radius = dp(14).toFloat()
+            strokeWidth = dp(1)
+            strokeColor = colorOf(MaterialR.attr.colorOutlineVariant)
+            setCardBackgroundColor(colorOf(MaterialR.attr.colorSurfaceContainerLow))
+            cardElevation = 0f
+            addView(inner)
+        }
+        card.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, dp(8), 0, dp(8)) }
+        return card
     }
 
     /** The category list's ordering control: three M3 choice chips,
@@ -2525,7 +2620,8 @@ class MainActivity : AppCompatActivity() {
             LoadOutcomeLogic.verdict(it.attemptedRanges, it.failedRanges.size)
         }
         val trashUnreadable = trashLoad == null || trashVerdict == LoadVerdict.FAILED
-        val trashed = if (trashUnreadable) emptyList() else trashLoad.candidates
+        val trashed = if (trashUnreadable) emptyList()
+        else trashLoad.candidates.sortedWith(CandidateLogic.trashOrder)
         val trashedTotalBytes = prefsLong("trashedTotalBytes")
         val trashBytes = trashed.sumOf { it.sizeBytes }
         val rootLayout = listScreenRoot()
@@ -2626,6 +2722,32 @@ class MainActivity : AppCompatActivity() {
                 R.style.TextAppearance_Youryou_BodyMediumVariant,
             ).apply { setPadding(0, dp(8), 0, 0) }
         )
+        val nowSec = System.currentTimeMillis() / 1000
+        val meta = CandidateLogic.formatMetaLine(c.relativePath, c.dateAddedSec, nowSec)
+        if (meta.isNotEmpty()) {
+            row.addView(
+                styledText(meta, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                    id = ID_CARD_META
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                    setPadding(0, dp(4), 0, 0)
+                },
+                matchWrap(),
+            )
+        }
+        val expiryLabel = CandidateLogic.trashExpiryLabel(c.dateExpiresSec, nowSec)
+        if (expiryLabel.isNotEmpty()) {
+            row.addView(
+                styledText(expiryLabel, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                    id = ID_TRASH_EXPIRY
+                    if (CandidateLogic.isTrashExpiringSoon(c.dateExpiresSec, nowSec)) {
+                        setTextColor(colorOf(MaterialR.attr.colorError))
+                    }
+                    setPadding(0, dp(4), 0, 0)
+                },
+                matchWrap(),
+            )
+        }
         val restore = outlinedButton("復元").apply {
             setOnClickListener { launchUntrash(listOf(c)) }
         }
@@ -2812,6 +2934,20 @@ class MainActivity : AppCompatActivity() {
         val chipRow = factChipRow(c, isKept)
         chipRow.setPadding(0, dp(8), 0, 0)
         inner.addView(chipRow)
+        val meta = CandidateLogic.formatMetaLine(
+            c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
+        )
+        if (meta.isNotEmpty()) {
+            inner.addView(
+                styledText(meta, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                    id = ID_CARD_META
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                    setPadding(0, dp(6), 0, 0)
+                },
+                matchWrap(),
+            )
+        }
         // A thin relative-size bar (v0.8): this item against the
         // biggest in the same list — a visual cue only; the size
         // itself stays in the chip and is never a score.
@@ -3184,6 +3320,20 @@ class MainActivity : AppCompatActivity() {
         val previewChips = factChipRow(c, isKept)
         previewChips.setPadding(0, dp(8), 0, 0)
         col.addView(previewChips, matchWrap())
+        val meta = CandidateLogic.formatMetaLine(
+            c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
+        )
+        if (meta.isNotEmpty()) {
+            col.addView(
+                styledText(meta, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                    id = ID_CARD_META
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                    setPadding(0, dp(8), 0, 0)
+                },
+                matchWrap(),
+            )
+        }
         val duration = CandidateLogic.formatDuration(c.durationMs)
         if (duration.isNotEmpty()) {
             col.addView(

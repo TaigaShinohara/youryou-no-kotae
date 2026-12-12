@@ -26,6 +26,7 @@ import com.google.android.material.color.MaterialColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1444,6 +1445,77 @@ class MainActivityTest {
             )
         }
     }
+
+    @Test
+    fun favoriteExcludedAndRecentScreenshotDemotedToStageB() {
+        grantMediaPermissions()
+        Robolectric.buildContentProvider(FakeFavoriteAndRecentProvider::class.java).create("media")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.findViewById<View>(android.R.id.content)
+
+        findById(root, MainActivity.ID_SCAN_BUTTON)!!.performClick()
+        waitFor("scan to land on Detail") {
+            allText(root).any { it.contains("スクショ") }
+        }
+        // Recent screenshot is stage B, so omakase button is hidden and
+        // the specific recent-screenshot guidance line is shown.
+        assertNull(findById(root, MainActivity.ID_OMAKASE_BUTTON))
+        assertTrue(allText(root).any { it.contains("最近のスクショ") })
+
+        val categoryRow = findByContentDescription(root, "スクショ")
+        assertNotNull(categoryRow)
+        categoryRow!!.performClick()
+        layoutRoot(root)
+        val texts = allText(root)
+        // Favorited screenshot must never appear.
+        assertFalse(texts.any { it.contains("Screenshot_fav.png") })
+        // Recent screenshot appears as Stage B with folder/date metadata.
+        assertTrue(texts.any { it.contains("Screenshot_recent.png") })
+        assertTrue(texts.any { it == Tier.B.chipLabel })
+        assertNotNull(findById(root, MainActivity.ID_CARD_META))
+    }
+
+    @Test
+    fun freedScreenShowsTrashExpiryCountdownAndSortsSoonestFirst() {
+        Robolectric.buildContentProvider(FakeExpiringTrashProvider::class.java).create("media")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.findViewById<View>(android.R.id.content)
+        findById(root, MainActivity.ID_NAV_FREED)!!.performClick()
+        layoutRoot(root)
+        val texts = allText(root)
+        assertTrue(texts.any { it.contains("あと3日で自動消去") })
+        assertTrue(texts.any { it.contains("あと20日で自動消去") })
+        val soonIdx = texts.indexOfFirst { it.contains("urgent.jpg") }
+        val laterIdx = texts.indexOfFirst { it.contains("later.jpg") }
+        assertTrue("soonest-expiring item must appear first", soonIdx in 0 until laterIdx)
+    }
+
+    @Test
+    fun duplicateGroupBulkSelectTogglesOnlyCopies() {
+        grantMediaPermissions()
+        Robolectric.buildContentProvider(FakeDupMediaProvider::class.java).create("media")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.findViewById<View>(android.R.id.content)
+
+        findById(root, MainActivity.ID_SCAN_BUTTON)!!.performClick()
+        waitFor("scan to land on Detail") {
+            allText(root).any { it.contains("重複（確認済み）") }
+        }
+        findByContentDescription(root, "重複（確認済み）")!!.performClick()
+        layoutRoot(root)
+
+        val bulkToggle = findById(root, MainActivity.ID_DUP_GROUP_SELECT)
+        assertNotNull("verified duplicate group must offer bulk copy toggle", bulkToggle)
+        bulkToggle!!.performClick()
+        layoutRoot(root)
+        assertTrue(allText(root).any { it.contains("コピー側の選択を外す") })
+        assertNotNull(findById(root, MainActivity.ID_CONFIRM_BAR))
+
+        findById(root, MainActivity.ID_DUP_GROUP_SELECT)!!.performClick()
+        layoutRoot(root)
+        assertTrue(allText(root).any { it.contains("コピー側をまとめて選ぶ") })
+        assertNull(findById(root, MainActivity.ID_CONFIRM_BAR))
+    }
 }
 
 /**
@@ -1468,7 +1540,8 @@ class FakeMediaProvider : ContentProvider() {
             cursor.addRow(
                 arrayOf<Any>(
                     1L, "Screenshot_1.png", 2_000_000L,
-                    System.currentTimeMillis() / 1000, "Pictures/Screenshots/",
+                    System.currentTimeMillis() / 1000 - TimeUnit.DAYS.toSeconds(30),
+                    "Pictures/Screenshots/",
                 ),
             )
         }
@@ -1488,6 +1561,96 @@ class FakeMediaProvider : ContentProvider() {
         uri: Uri, selection: String?, selectionArgs: Array<out String>?,
     ): Int = 0
 
+    override fun update(
+        uri: Uri, values: ContentValues?, selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+}
+
+/** Provider with one favorited screenshot (must be excluded) and one
+ *  recent 2-day-old screenshot (must be Stage B, never omakase). */
+class FakeFavoriteAndRecentProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, selection: String?,
+        selectionArgs: Array<out String>?, sortOrder: String?,
+    ): Cursor {
+        val cursor = MatrixCursor(
+            arrayOf("_id", "_display_name", "_size", "date_added", "relative_path", "is_favorite"),
+        )
+        if (uri.toString().contains("/images/")) {
+            val nowSec = System.currentTimeMillis() / 1000
+            cursor.addRow(
+                arrayOf<Any>(
+                    1L, "Screenshot_fav.png", 2_000_000L,
+                    nowSec - TimeUnit.DAYS.toSeconds(60), "Pictures/Screenshots/", 1,
+                ),
+            )
+            cursor.addRow(
+                arrayOf<Any>(
+                    2L, "Screenshot_recent.png", 2_000_000L,
+                    nowSec - TimeUnit.DAYS.toSeconds(2), "Pictures/Screenshots/", 0,
+                ),
+            )
+        }
+        return cursor
+    }
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor = query(uri, projection, null, null, null)
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(
+        uri: Uri, values: ContentValues?, selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+}
+
+/** Provider serving two trashed images with different DATE_EXPIRES values
+ *  so Freed screen sorting and countdown labels can be verified. */
+class FakeExpiringTrashProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, selection: String?,
+        selectionArgs: Array<out String>?, sortOrder: String?,
+    ): Cursor {
+        val cursor = MatrixCursor(
+            arrayOf("_id", "_display_name", "_size", "date_added", "relative_path", "date_expires"),
+        )
+        if (uri.toString().contains("/images/")) {
+            val nowSec = System.currentTimeMillis() / 1000
+            cursor.addRow(
+                arrayOf<Any>(
+                    1L, "later.jpg", 5_000_000L,
+                    nowSec - TimeUnit.DAYS.toSeconds(40), "DCIM/Camera/",
+                    nowSec + TimeUnit.DAYS.toSeconds(20),
+                ),
+            )
+            cursor.addRow(
+                arrayOf<Any>(
+                    2L, "urgent.jpg", 3_000_000L,
+                    nowSec - TimeUnit.DAYS.toSeconds(90), "DCIM/Camera/",
+                    nowSec + TimeUnit.DAYS.toSeconds(3),
+                ),
+            )
+        }
+        return cursor
+    }
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor = query(uri, projection, null, null, null)
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(
         uri: Uri, values: ContentValues?, selection: String?,
         selectionArgs: Array<out String>?,
@@ -1644,10 +1807,10 @@ class FakeSlowMediaProvider : ContentProvider() {
             "relative_path", "mime_type", "is_trashed",
         )
         val cursor = MatrixCursor(cols)
-        val nowSec = System.currentTimeMillis() / 1000
+        val oldSec = System.currentTimeMillis() / 1000 - TimeUnit.DAYS.toSeconds(30)
         if (uri.toString().contains("/images/")) {
             cursor.addRow(arrayOf<Any>(
-                1L, "Screenshot_slow.png", 2_000_000L, nowSec, nowSec,
+                1L, "Screenshot_slow.png", 2_000_000L, oldSec, oldSec,
                 "Pictures/Screenshots/", "image/png", 0,
             ))
         }
@@ -1782,7 +1945,8 @@ class PartialFailMediaProvider : ContentProvider() {
             cursor.addRow(
                 arrayOf<Any>(
                     1L, "Screenshot_1.png", 2_000_000L,
-                    System.currentTimeMillis() / 1000, "Pictures/Screenshots/",
+                    System.currentTimeMillis() / 1000 - TimeUnit.DAYS.toSeconds(30),
+                    "Pictures/Screenshots/",
                 ),
             )
         }

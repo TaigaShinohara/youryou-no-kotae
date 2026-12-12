@@ -76,6 +76,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                 dateAddedSec = item.dateAddedSec,
                 backup = BackupStatus.UNKNOWN,
                 reason = "ゴミ箱の中",
+                relativePath = item.path,
+                dateExpiresSec = item.dateExpiresSec,
             )
             val out = ArrayList<Candidate>(images.size + videos.size + downloads.size)
             for (item in images) out += map(item, CandidateCategory.LARGE_PHOTO)
@@ -110,6 +112,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     dateAddedSec = item.dateAddedSec,
                     backup = BackupStatus.UNKNOWN,
                     reason = "ゴミ箱の中",
+                    relativePath = item.path,
+                    dateExpiresSec = item.dateExpiresSec,
                 )
             }
     }
@@ -132,6 +136,10 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         val mimeType: String = "",
         /** Underlying MediaStore _ID for O(1) deduplication without URI string parsing. */
         val id: Long = 0L,
+        /** MediaStore IS_FAVORITE == 1 (Phase 1): protected from cleanup nomination. */
+        val isFavorite: Boolean = false,
+        /** MediaStore DATE_EXPIRES in epoch seconds for trashed items (Phase 1). */
+        val dateExpiresSec: Long = 0L,
     )
 
     /** One collection query's result (v0.18): the rows that
@@ -158,6 +166,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             MediaStore.MediaColumns.DURATION,
             MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.IS_FAVORITE,
+            MediaStore.MediaColumns.DATE_EXPIRES,
         )
         val args = Bundle().apply {
             putInt(
@@ -183,6 +193,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                 val durationI = c.getColumnIndex(MediaStore.MediaColumns.DURATION)
                 val modifiedI = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
                 val mimeI = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val favI = c.getColumnIndex(MediaStore.MediaColumns.IS_FAVORITE)
+                val expiresI = c.getColumnIndex(MediaStore.MediaColumns.DATE_EXPIRES)
                 while (c.moveToNext()) {
                     // Row progress for the scan's live counter
                     // (v0.16): reported every 1,000 rows, so a
@@ -206,6 +218,9 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                         mimeType = if (mimeI >= 0 && !c.isNull(mimeI))
                             c.getString(mimeI) ?: "" else "",
                         id = rowId,
+                        isFavorite = favI >= 0 && !c.isNull(favI) && c.getInt(favI) == 1,
+                        dateExpiresSec = if (expiresI >= 0 && !c.isNull(expiresI))
+                            c.getLong(expiresI) else 0L,
                     )
                 }
             }
@@ -345,6 +360,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         )
         fun countDups(list: List<RawItem>) {
             for (item in list) {
+                if (item.isFavorite) continue
                 if (item.size > 0L) {
                     val key = DupKey(item.name, item.size)
                     val prev = dupCounts[key]
@@ -371,9 +387,13 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             allowWide: Boolean,
         ) {
             for (item in list) {
+                // OS-favorited items (IS_FAVORITE == 1) are never
+                // nominated for cleanup or included in duplicate sets.
+                if (item.isFavorite) continue
                 val isScreenshot = isImageCollection &&
                     (item.path.contains("screenshot", ignoreCase = true) ||
                         item.name.startsWith("Screenshot", ignoreCase = true))
+                var isRecentShot = false
                 val category: CandidateCategory
                 val reason: String
                 when {
@@ -390,7 +410,12 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     }
                     isScreenshot -> {
                         category = CandidateCategory.SCREENSHOT
-                        reason = "スクリーンショットです"
+                        isRecentShot = CandidateLogic.isRecentScreenshot(item.dateAddedSec, nowSec)
+                        reason = if (isRecentShot) {
+                            "最近のスクリーンショット（${CandidateLogic.RECENT_SCREENSHOT_DAYS}日以内）"
+                        } else {
+                            "スクリーンショットです"
+                        }
                     }
                     item.isVideo && item.size >= LARGE_VIDEO_BYTES -> {
                         category = CandidateCategory.LARGE_VIDEO
@@ -432,6 +457,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     backup = BackupStatus.UNKNOWN,
                     reason = reason,
                     durationMs = if (item.isVideo) item.durationMs else 0L,
+                    relativePath = item.path,
+                    isRecentScreenshot = isRecentShot,
                 )
                 out += candidate
                 foundBytes += candidate.sizeBytes

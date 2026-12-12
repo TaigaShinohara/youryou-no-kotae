@@ -96,4 +96,64 @@ object DuplicateLogic {
             }
         }
     }
+
+    /**
+     * One visual group on the Duplicate category screen (Phase 1):
+     * places the original and its copies together so the user can
+     * compare folder, date and thumbnail side by side before deciding.
+     */
+    data class DuplicateGroup(
+        val key: String,
+        val verified: Boolean,
+        val original: Candidate?,
+        val copies: List<Candidate>,
+        val members: List<Candidate>,
+    )
+
+    /**
+     * Groups duplicate-category items by [groupKey] for display.
+     * In a verified group the original always comes first and its
+     * copies follow in [sort] order; groups themselves are ordered
+     * by [sort] (DEFAULT puts verified groups first, then largest).
+     */
+    fun groupedForDisplay(
+        items: List<Candidate>,
+        sort: DetailSort = DetailSort.DEFAULT,
+    ): List<DuplicateGroup> {
+        if (items.isEmpty()) return emptyList()
+        val built = items.groupBy { groupKey(it) }.map { (key, rawMembers) ->
+            val original = rawMembers.firstOrNull { it.isDupOriginal }
+            val others = if (original != null) {
+                rawMembers.filter { it.uriString != original.uriString }
+            } else {
+                rawMembers
+            }
+            val sortedOthers = CandidateLogic.sortedFor(sort, others)
+            val members = if (original != null) listOf(original) + sortedOthers else sortedOthers
+            val verifiedCopies = sortedOthers.filter { it.dupVerified && !it.isDupOriginal }
+            val verified = original != null && verifiedCopies.isNotEmpty()
+            DuplicateGroup(
+                key = key,
+                verified = verified,
+                original = original,
+                copies = if (verified) verifiedCopies else emptyList(),
+                members = members,
+            )
+        }
+        return when (sort) {
+            DetailSort.DEFAULT -> built.sortedWith(
+                compareByDescending<DuplicateGroup> { it.verified }
+                    .thenByDescending { g -> g.members.maxOfOrNull { it.sizeBytes } ?: 0L }
+                    .thenBy { g -> g.members.firstOrNull()?.name ?: "" }
+            )
+            DetailSort.SIZE_DESC -> built.sortedWith(
+                compareByDescending<DuplicateGroup> { g -> g.members.maxOfOrNull { it.sizeBytes } ?: 0L }
+                    .thenBy { g -> g.members.firstOrNull()?.name ?: "" }
+            )
+            DetailSort.OLD_FIRST -> built.sortedWith(
+                compareBy<DuplicateGroup> { g -> g.members.minOfOrNull { it.dateAddedSec } ?: Long.MAX_VALUE }
+                    .thenBy { g -> g.members.firstOrNull()?.name ?: "" }
+            )
+        }
+    }
 }

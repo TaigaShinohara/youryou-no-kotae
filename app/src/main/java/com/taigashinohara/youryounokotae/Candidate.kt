@@ -1,5 +1,8 @@
 package com.taigashinohara.youryounokotae
 
+import java.util.Calendar
+import java.util.Locale
+
 /** Backup state, three values (user decision 2026-12-01). Never fake a
  *  "none" we cannot verify: anything not positively confirmed is UNKNOWN. */
 enum class BackupStatus(val label: String) {
@@ -75,6 +78,17 @@ data class Candidate(
      *  sheet's no-backup warning for this item, whose premise
      *  (no copy anywhere) is no longer true. */
     val escapedVerified: Boolean = false,
+    /** Relative folder path reported by MediaStore (Phase 1),
+     *  e.g. "Pictures/Screenshots/". Empty when unavailable. */
+    val relativePath: String = "",
+    /** Expiration timestamp in epoch seconds for trashed items
+     *  (MediaStore.MediaColumns.DATE_EXPIRES). 0 when unknown or
+     *  not in the trash. */
+    val dateExpiresSec: Long = 0L,
+    /** Screenshot added within the recent grace window (14 days):
+     *  demoted to stage B so newly captured screenshots (tickets,
+     *  receipts, temporary notes) are never swept by omakase. */
+    val isRecentScreenshot: Boolean = false,
 ) {
     /**
      * Ordering tier inside a list (kept from concept v2): safer / easier
@@ -102,6 +116,7 @@ data class Candidate(
     val tier: Tier
         get() = when {
             backup == BackupStatus.NONE -> Tier.B
+            isRecentScreenshot -> Tier.B
             category == CandidateCategory.INSTALLER ||
                 category == CandidateCategory.SCREENSHOT ||
                 category == CandidateCategory.OLD_DOWNLOAD -> Tier.A
@@ -282,9 +297,96 @@ object CandidateLogic {
      * - otherwise (e.g. stage-A kinds forced to B by a positively
      *   missing backup) → the plain fallback line
      */
+    const val RECENT_SCREENSHOT_DAYS = 14L
+    const val TRASH_URGENT_DAYS = 7L
+    const val SECONDS_PER_DAY = 86_400L
+
+    /** True when a screenshot was added within the recent grace
+     *  window (14 days). Unknown timestamps (<= 0) stay false so
+     *  tests or providers without a date keep the default behavior. */
+    fun isRecentScreenshot(dateAddedSec: Long, nowSec: Long): Boolean {
+        if (dateAddedSec <= 0L || nowSec <= 0L) return false
+        return (nowSec - dateAddedSec) <= RECENT_SCREENSHOT_DAYS * SECONDS_PER_DAY
+    }
+
+    /** Normalizes a MediaStore relative path for quiet single-line
+     *  display (strips leading/trailing slashes and whitespace). */
+    fun formatFolder(relativePath: String): String =
+        relativePath.trim().trim('/', '\\')
+
+    /** Formats an item's added date as a calm, scannable Japanese
+     *  label (e.g. "今日", "3日前", "2024年3月（2年前）"). Returns
+     *  empty when the timestamp is unknown. */
+    fun formatRelativeDate(dateAddedSec: Long, nowSec: Long): String {
+        if (dateAddedSec <= 0L || nowSec <= 0L) return ""
+        val diffSec = (nowSec - dateAddedSec).coerceAtLeast(0L)
+        val days = diffSec / SECONDS_PER_DAY
+        if (days == 0L) return "今日"
+        if (days < 30L) return "${days}日前"
+        val cal = Calendar.getInstance(Locale.JAPAN).apply {
+            timeInMillis = dateAddedSec * 1000L
+        }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        val suffix = if (days < 365L) {
+            "${(days / 30L).coerceAtLeast(1L)}か月前"
+        } else {
+            "${days / 365L}年前"
+        }
+        return "${year}年${month}月（${suffix}）"
+    }
+
+    /** Combined folder + date metadata line for cards and previews.
+     *  Returns empty when neither folder nor date is available. */
+    fun formatMetaLine(relativePath: String, dateAddedSec: Long, nowSec: Long): String {
+        val folder = formatFolder(relativePath)
+        val date = formatRelativeDate(dateAddedSec, nowSec)
+        return when {
+            folder.isNotEmpty() && date.isNotEmpty() -> "$folder · $date"
+            folder.isNotEmpty() -> folder
+            date.isNotEmpty() -> date
+            else -> ""
+        }
+    }
+
+    /** Whole days remaining until MediaStore auto-deletes a trashed
+     *  item (ceiling division so <24h still reads 1 day), or null
+     *  when DATE_EXPIRES is unavailable. */
+    fun trashRemainingDays(dateExpiresSec: Long, nowSec: Long): Int? {
+        if (dateExpiresSec <= 0L || nowSec <= 0L) return null
+        val remainingSec = dateExpiresSec - nowSec
+        if (remainingSec <= 0L) return 0
+        return ((remainingSec + SECONDS_PER_DAY - 1L) / SECONDS_PER_DAY).toInt()
+    }
+
+    /** Human-readable countdown for a trashed item on the Freed
+     *  screen, or empty when DATE_EXPIRES is unavailable. */
+    fun trashExpiryLabel(dateExpiresSec: Long, nowSec: Long): String {
+        val days = trashRemainingDays(dateExpiresSec, nowSec) ?: return ""
+        return if (days <= 0) "まもなく自動消去" else "あと${days}日で自動消去"
+    }
+
+    /** True when a trashed item will be auto-deleted within
+     *  [TRASH_URGENT_DAYS] days and deserves quiet error-text emphasis. */
+    fun isTrashExpiringSoon(dateExpiresSec: Long, nowSec: Long): Boolean {
+        val days = trashRemainingDays(dateExpiresSec, nowSec) ?: return false
+        return days <= TRASH_URGENT_DAYS
+    }
+
+    /** Trash list ordering on the Freed screen: soonest-expiring
+     *  items first, unknown expiry after them, then largest first. */
+    val trashOrder: Comparator<Candidate> =
+        compareBy<Candidate> { it.dateExpiresSec <= 0L }
+            .thenBy { if (it.dateExpiresSec > 0L) it.dateExpiresSec else Long.MAX_VALUE }
+            .thenByDescending { it.sizeBytes }
+            .thenBy { it.name }
+
     fun omakaseEmptyLine(all: List<Candidate>, keptUris: Set<String>): String {
         val active = activeItems(all, keptUris)
         if (active.isEmpty()) return "残したものだけが、残っているよ"
+        if (active.all { it.isRecentScreenshot }) {
+            return "最近のスクショ（${RECENT_SCREENSHOT_DAYS}日以内）は、1件ずつ確認してね"
+        }
         val mediaKinds = setOf(
             CandidateCategory.LARGE_PHOTO,
             CandidateCategory.LARGE_VIDEO,
