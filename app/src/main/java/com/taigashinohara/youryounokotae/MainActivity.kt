@@ -298,6 +298,9 @@ class MainActivity : AppCompatActivity() {
         const val ID_DUP_GROUP_SELECT = 1035
         const val ID_FOLDER_FILTER_ROW = 1036
         const val ID_CONFIRM_SUMMARY = 1037
+        const val ID_CLEAR_SELECTION_BUTTON = 1038
+        const val ID_RESTORE_URGENT_BUTTON = 1039
+        const val ID_STAGE_SUMMARY = 1040
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -1990,6 +1993,18 @@ class MainActivity : AppCompatActivity() {
         } else if (allCandidates.isNotEmpty()) {
             col.addView(bodyText(CandidateLogic.omakaseEmptyLine(allCandidates, kept)))
         }
+        val stageLine = CandidateLogic.formatStageSummary(
+            CandidateLogic.stageSummary(allCandidates, kept),
+        )
+        if (stageLine.isNotEmpty()) {
+            col.addView(
+                styledText(stageLine, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                    id = ID_STAGE_SUMMARY
+                    setPadding(0, dp(4), 0, dp(8))
+                },
+                matchWrap(),
+            )
+        }
         // No title (nav label duplicate) and no intro sentence (it only
         // restated the title). Category rows are the content.
         // Category rows and counts cover only items still awaiting a
@@ -2042,7 +2057,7 @@ class MainActivity : AppCompatActivity() {
         )
         root.addView(confirmSlot, matchWrap())
         setContentFull(root)
-        refreshConfirmBar(confirmSlot)
+        refreshConfirmBar(confirmSlot) { showDetail() }
     }
 
     /** The entry to the kept list, at the very end of Detail (UX-05). */
@@ -2462,7 +2477,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
                 resubmit()
-                refreshConfirmBar(confirmSlot)
+                refreshConfirmBar(confirmSlot) { refresh() }
             }
             groupAdapter = RecycledViewAdapter(
                 DuplicateLogic.groupedForDisplay(visibleItems(), detailSort)
@@ -2512,7 +2527,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
                 resubmit()
-                refreshConfirmBar(confirmSlot)
+                refreshConfirmBar(confirmSlot) { refresh() }
             }
             adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, visibleItems())) { c ->
                 candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes) { refresh() }
@@ -2524,7 +2539,7 @@ class MainActivity : AppCompatActivity() {
         }
         rootLayout.addView(confirmSlot, matchWrap())
         setContentFull(rootLayout)
-        refreshConfirmBar(confirmSlot)
+        refreshConfirmBar(confirmSlot) { showCategory(cat, currentItems) }
     }
 
     /**
@@ -2722,6 +2737,20 @@ class MainActivity : AppCompatActivity() {
         // amount in words; the hue is the second channel.
         rootLayout.addView(amountBar(trashBytes, amountScale, MaterialR.attr.colorTertiary))
         rootLayout.addView(bodyText("約30日で自動的に消えます"))
+        val nowSec = System.currentTimeMillis() / 1000
+        val urgentTrashed = trashed.filter {
+            CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
+        }
+        if (urgentTrashed.size >= 2) {
+            val restoreUrgent = outlinedButton("期限が近い${urgentTrashed.size}件をまとめて復元").apply {
+                id = ID_RESTORE_URGENT_BUTTON
+                setOnClickListener { launchUntrash(urgentTrashed) }
+            }
+            rootLayout.addView(
+                restoreUrgent,
+                wrapWrap().apply { setMargins(0, dp(4), 0, dp(4)) },
+            )
+        }
         // The trashed items themselves in a RecyclerView (v0.16),
         // like the other lists: a full trash is exactly the case
         // this screen exists for, and it must not cost a view per
@@ -3631,14 +3660,26 @@ class MainActivity : AppCompatActivity() {
      *  the same 「選んだ ○件を確認へ」 action. Detail uses it too
      *  (M3), so the bar stays reachable at any scroll depth instead
      *  of living at the end of a possibly enormous scroll. */
-    private fun refreshConfirmBar(slot: LinearLayout) {
+    private fun refreshConfirmBar(slot: LinearLayout, onCleared: (() -> Unit)? = null) {
         slot.removeAllViews()
         if (selected.isEmpty()) return
-        val bar = filledButton("選んだ ${selected.size}件を確認へ").apply {
+        val totalBytes = selected.values.sumOf { it.sizeBytes }
+        val bar = filledButton(
+            "選んだ ${selected.size}件を確認へ（${CandidateLogic.formatSize(totalBytes)}）"
+        ).apply {
             id = ID_CONFIRM_BUTTON
             setOnClickListener { showConfirmSheet() }
         }
         slot.addView(bar, matchWrap())
+        val clear = textButton("選択を外す").apply {
+            id = ID_CLEAR_SELECTION_BUTTON
+            setOnClickListener {
+                selected.clear()
+                refreshConfirmBar(slot, onCleared)
+                onCleared?.invoke()
+            }
+        }
+        slot.addView(clear, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
     }
 
     private fun divider(): View = View(this).apply {

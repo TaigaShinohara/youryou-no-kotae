@@ -49,9 +49,18 @@ object WideScanLogic {
     /** Any other non-media file counts only when truly large. */
     const val LARGE_OTHER_BYTES = 100_000_000L
 
+    /** Partial/temp files (.tmp, .crdownload, .part, .bak, .log)
+     *  qualify from 1 MB or after 7 days (Phase 3). */
+    const val TEMP_FILE_BYTES = 1_000_000L
+    const val TEMP_FILE_DAYS = 7L
+
     /** Age rule for documents and archives: the old-download
      *  rule's 180 days, applied to files of any folder. */
     const val OLD_FILE_DAYS = 180L
+
+    private val TEMP_EXTS = setOf(
+        "tmp", "temp", "crdownload", "part", "bak", "log",
+    )
 
     private val ARCHIVE_EXTS = setOf(
         "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz",
@@ -142,16 +151,26 @@ object WideScanLogic {
         }
     }
 
+    /** True when the filename extension indicates a temporary,
+     *  partial-download, backup, or log file (Phase 3). */
+    fun isTempOrPartialFile(name: String): Boolean =
+        extensionOf(name) in TEMP_EXTS
+
+    /** True when [dateAddedSec] is strictly older than [days] days;
+     *  an unknown date (0) is never considered old. */
+    fun isOlderThanDays(dateAddedSec: Long, nowSec: Long, days: Long): Boolean =
+        dateAddedSec in 1 until (nowSec - TimeUnit.DAYS.toSeconds(days))
+
     /** Old by the shared age rule; an unknown date (0) is never old. */
     fun isOld(dateAddedSec: Long, nowSec: Long): Boolean =
-        dateAddedSec in 1 until (nowSec - TimeUnit.DAYS.toSeconds(OLD_FILE_DAYS))
+        isOlderThanDays(dateAddedSec, nowSec, OLD_FILE_DAYS)
 
     /**
      * The wide classification: the candidate category for one
      * non-media file, or null when it is not a candidate. A file
      * qualifies as an archive or a document when it is large for
-     * its kind OR old; as any other file only when truly large —
-     * an unknown small recent file is left alone, not listed.
+     * its kind OR old; temporary/partial files qualify from 1 MB
+     * or 7 days old; any other file qualifies only when truly large.
      * Installers are NOT decided here (the repository's extension
      * rule already claims .apk from every collection).
      */
@@ -173,8 +192,12 @@ object WideScanLogic {
                 if (sizeBytes >= LARGE_ARCHIVE_BYTES || old) kind else null
             CandidateCategory.DOCUMENT ->
                 if (sizeBytes >= LARGE_DOCUMENT_BYTES || old) kind else null
-            CandidateCategory.OTHER_FILE ->
-                if (sizeBytes >= LARGE_OTHER_BYTES) kind else null
+            CandidateCategory.OTHER_FILE -> when {
+                sizeBytes >= LARGE_OTHER_BYTES -> kind
+                isTempOrPartialFile(name) &&
+                    (sizeBytes >= TEMP_FILE_BYTES || isOlderThanDays(dateAddedSec, nowSec, TEMP_FILE_DAYS)) -> kind
+                else -> null
+            }
             else -> null
         }
     }
@@ -185,6 +208,7 @@ object WideScanLogic {
         sizeBytes: Long,
         dateAddedSec: Long,
         nowSec: Long,
+        name: String = "",
     ): String = when (category) {
         CandidateCategory.ARCHIVE ->
             if (sizeBytes >= LARGE_ARCHIVE_BYTES) "大きな圧縮ファイルです"
@@ -192,7 +216,9 @@ object WideScanLogic {
         CandidateCategory.DOCUMENT ->
             if (sizeBytes >= LARGE_DOCUMENT_BYTES) "大きな書類です"
             else "古い書類です"
-        CandidateCategory.OTHER_FILE -> "大きなファイルです"
+        CandidateCategory.OTHER_FILE ->
+            if (isTempOrPartialFile(name)) "一時ファイル・ダウンロード途中のファイルです"
+            else "大きなファイルです"
         else -> ""
     }
 }

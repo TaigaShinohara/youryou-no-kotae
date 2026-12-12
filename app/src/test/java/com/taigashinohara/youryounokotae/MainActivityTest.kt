@@ -1509,12 +1509,12 @@ class MainActivityTest {
         bulkToggle!!.performClick()
         layoutRoot(root)
         assertTrue(allText(root).any { it.contains("コピー側の選択を外す") })
-        assertNotNull(findById(root, MainActivity.ID_CONFIRM_BAR))
+        assertNotNull(findById(root, MainActivity.ID_CONFIRM_BUTTON))
 
         findById(root, MainActivity.ID_DUP_GROUP_SELECT)!!.performClick()
         layoutRoot(root)
         assertTrue(allText(root).any { it.contains("コピー側をまとめて選ぶ") })
-        assertNull(findById(root, MainActivity.ID_CONFIRM_BAR))
+        assertNull(findById(root, MainActivity.ID_CONFIRM_BUTTON))
     }
 
     @Test
@@ -1566,6 +1566,33 @@ class MainActivityTest {
         assertTrue(text.contains("選択中：2件（54 MB）"))
         assertTrue(text.contains("インストーラ 1件（50 MB）"))
         assertTrue(text.contains("スクショ 1件（4 MB）"))
+    }
+
+    @Test
+    fun detailShowsStageSummaryAndConfirmBarAllowsClearingSelection() {
+        grantMediaPermissions()
+        Robolectric.buildContentProvider(FakeDupMediaProvider::class.java).create("media")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.findViewById<View>(android.R.id.content)
+
+        findById(root, MainActivity.ID_SCAN_BUTTON)!!.performClick()
+        waitFor("scan to land on Detail") {
+            allText(root).any { it.contains("重複（確認済み）") }
+        }
+        val stageSummary = findById(root, MainActivity.ID_STAGE_SUMMARY) as TextView?
+        assertNotNull(stageSummary)
+        assertTrue(stageSummary!!.text.toString().contains("1件ずつ確認 2件"))
+
+        findByContentDescription(root, "重複（確認済み）")!!.performClick()
+        layoutRoot(root)
+        findById(root, MainActivity.ID_DUP_GROUP_SELECT)!!.performClick()
+        layoutRoot(root)
+        assertNotNull(findById(root, MainActivity.ID_CONFIRM_BUTTON))
+        val clearBtn = findById(root, MainActivity.ID_CLEAR_SELECTION_BUTTON)
+        assertNotNull(clearBtn)
+        clearBtn!!.performClick()
+        layoutRoot(root)
+        assertNull(findById(root, MainActivity.ID_CONFIRM_BUTTON))
     }
 }
 

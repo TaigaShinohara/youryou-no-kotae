@@ -459,7 +459,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                         ) ?: continue
                         category = wideCategory
                         reason = WideScanLogic.reasonFor(
-                            wideCategory, item.size, item.dateAddedSec, nowSec,
+                            wideCategory, item.size, item.dateAddedSec, nowSec, item.name,
                         )
                     }
                     else -> continue
