@@ -133,8 +133,33 @@ class StorageBarView(context: Context) : View(context) {
         }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clipPath = Path()
+    private val clipRect = RectF()
+    private var lastW = 0f
+    private var lastH = 0f
+    private var colorsResolved = false
+    private var surfaceVariantColor = 0
+    private var primaryColor = 0
+    private var tertiaryColor = 0
+    private var onTertiaryColor = 0
+    private var surfaceColor = 0
 
     private fun role(attr: Int): Int = MaterialColors.getColor(this, attr, 0)
+
+    private fun ensureColors() {
+        if (colorsResolved) return
+        surfaceVariantColor = role(MaterialR.attr.colorSurfaceVariant)
+        primaryColor = role(MaterialR.attr.colorPrimary)
+        tertiaryColor = role(MaterialR.attr.colorTertiary)
+        onTertiaryColor = role(MaterialR.attr.colorOnTertiary)
+        surfaceColor = role(MaterialR.attr.colorSurface)
+        colorsResolved = true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        colorsResolved = false
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -142,25 +167,30 @@ class StorageBarView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w == 0f || h == 0f) return
-        val radius = h / 2f
+        ensureColors()
+        if (w != lastW || h != lastH) {
+            lastW = w
+            lastH = h
+            val radius = h / 2f
+            clipPath.reset()
+            clipRect.set(0f, 0f, w, h)
+            clipPath.addRoundRect(clipRect, radius, radius, Path.Direction.CW)
+        }
 
         // Clip to the pill shape, then lay plain segment rects down:
         // free space is the base, used paints over it from the left,
         // and the freeable slice caps the used part's right edge.
-        val clip = Path().apply {
-            addRoundRect(RectF(0f, 0f, w, h), radius, radius, Path.Direction.CW)
-        }
         canvas.save()
-        canvas.clipPath(clip)
+        canvas.clipPath(clipPath)
         paint.style = Paint.Style.FILL
-        paint.color = role(MaterialR.attr.colorSurfaceVariant)
+        paint.color = surfaceVariantColor
         canvas.drawRect(0f, 0f, w, h, paint)
         val usedRight = (w * s.usedRatio).toFloat()
-        paint.color = role(MaterialR.attr.colorPrimary)
+        paint.color = primaryColor
         canvas.drawRect(0f, 0f, usedRight, h, paint)
         if (s.freeableRatio > 0.0) {
             val freeableLeft = (w * (s.usedRatio - s.freeableRatio)).toFloat()
-            paint.color = role(MaterialR.attr.colorTertiary)
+            paint.color = tertiaryColor
             canvas.drawRect(freeableLeft, 0f, usedRight, h, paint)
             // Shape cues (v0.14, meaningful audit M1): the freeable
             // slice must not be told apart from the used part by hue
@@ -174,7 +204,7 @@ class StorageBarView(context: Context) : View(context) {
             // naming the same fact in words.
             canvas.save()
             canvas.clipRect(freeableLeft, 0f, usedRight, h)
-            paint.color = role(MaterialR.attr.colorOnTertiary)
+            paint.color = onTertiaryColor
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = h * 0.14f
             val spacing = h * 0.55f
@@ -185,7 +215,7 @@ class StorageBarView(context: Context) : View(context) {
             }
             canvas.restore()
             paint.style = Paint.Style.FILL
-            paint.color = role(MaterialR.attr.colorSurface)
+            paint.color = surfaceColor
             val gap = maxOf(2f, h * 0.08f)
             canvas.drawRect(freeableLeft - gap / 2f, 0f, freeableLeft + gap / 2f, h, paint)
         }
@@ -215,23 +245,49 @@ class ProportionBarView(context: Context) : View(context) {
     /** M3 color attribute for the fill; resolved at draw time so the
      *  theme and Dynamic Color apply. */
     var fillAttr: Int = MaterialR.attr.colorSecondary
+        set(value) {
+            if (field != value) {
+                field = value
+                colorsResolved = false
+                invalidate()
+            }
+        }
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val rect = RectF()
+    private var colorsResolved = false
+    private var trackColor = 0
+    private var fillColor = 0
 
     private fun role(attr: Int): Int = MaterialColors.getColor(this, attr, 0)
+
+    private fun ensureColors() {
+        if (colorsResolved) return
+        trackColor = role(MaterialR.attr.colorSurfaceVariant)
+        fillColor = role(fillAttr)
+        colorsResolved = true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        colorsResolved = false
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w == 0f || h == 0f) return
+        ensureColors()
         val radius = h / 2f
-        paint.style = Paint.Style.FILL
-        paint.color = role(MaterialR.attr.colorSurfaceVariant)
-        canvas.drawRoundRect(RectF(0f, 0f, w, h), radius, radius, paint)
+        paint.color = trackColor
+        rect.set(0f, 0f, w, h)
+        canvas.drawRoundRect(rect, radius, radius, paint)
         val fillRight = (w * fraction).toFloat()
         if (fillRight > 0f) {
-            paint.color = role(fillAttr)
+            paint.color = fillColor
             if (fraction >= FULL_FRACTION) {
                 // At 100% (v0.14, meaningful audit M5): a full-width,
                 // full-height fill is indistinguishable from a
@@ -242,14 +298,13 @@ class ProportionBarView(context: Context) : View(context) {
                 // the track visible above and below it.
                 val fh = h * FULL_HEIGHT_RATIO
                 val top = (h - fh) / 2f
-                canvas.drawRoundRect(
-                    RectF(0f, top, maxOf(fillRight, fh), top + fh),
-                    fh / 2f, fh / 2f, paint,
-                )
+                rect.set(0f, top, maxOf(fillRight, fh), top + fh)
+                canvas.drawRoundRect(rect, fh / 2f, fh / 2f, paint)
             } else {
                 // The fill is its own pill; a short fill still gets
                 // a full round cap.
-                canvas.drawRoundRect(RectF(0f, 0f, maxOf(fillRight, h), h), radius, radius, paint)
+                rect.set(0f, 0f, maxOf(fillRight, h), h)
+                canvas.drawRoundRect(rect, radius, radius, paint)
             }
         }
     }

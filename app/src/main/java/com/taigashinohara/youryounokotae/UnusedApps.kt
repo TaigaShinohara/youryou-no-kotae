@@ -171,4 +171,70 @@ class UnusedAppRepository(private val context: Context) {
         }
         return out
     }
+
+    /**
+     * Fast path for sleeping-app candidates: filters out this app,
+     * system apps, and recently-used apps BEFORE issuing expensive
+     * StorageStatsManager Binder IPC and PackageManager label loads.
+     * Results match [UnusedAppLogic.candidates] exactly.
+     */
+    fun loadUnusedCandidates(
+        nowMs: Long = System.currentTimeMillis(),
+        ownPackage: String = context.packageName,
+    ): List<UnusedApp> {
+        val pm = context.packageManager
+        val lastUsedByPackage = HashMap<String, Long>()
+        try {
+            val usm = context.getSystemService(UsageStatsManager::class.java)
+            val stats = usm?.queryUsageStats(
+                UsageStatsManager.INTERVAL_BEST,
+                nowMs - TimeUnit.DAYS.toMillis(400),
+                nowMs,
+            )
+            stats?.forEach { s ->
+                val prev = lastUsedByPackage[s.packageName] ?: 0L
+                if (s.lastTimeUsed > prev) lastUsedByPackage[s.packageName] = s.lastTimeUsed
+            }
+        } catch (e: Exception) {
+            // No stats: every app falls back to its install time.
+        }
+        val storage = try {
+            context.getSystemService(StorageStatsManager::class.java)
+        } catch (e: Exception) {
+            null
+        }
+        val packages = try {
+            pm.getInstalledPackages(0)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val out = ArrayList<UnusedApp>()
+        for (info in packages) {
+            if (info.packageName == ownPackage) continue
+            val appInfo = info.applicationInfo ?: continue
+            if ((appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
+            val statLast = lastUsedByPackage[info.packageName] ?: 0L
+            val lastUsed = if (statLast > 0L) statLast else info.firstInstallTime
+            if (!UnusedAppLogic.isUnused(lastUsed, nowMs)) continue
+            val size = try {
+                val s = storage?.queryStatsForUid(StorageManager.UUID_DEFAULT, appInfo.uid)
+                if (s != null) s.appBytes + s.dataBytes + s.cacheBytes else 0L
+            } catch (e: Exception) {
+                0L
+            }
+            out += UnusedApp(
+                packageName = info.packageName,
+                label = try {
+                    appInfo.loadLabel(pm).toString()
+                } catch (e: Exception) {
+                    info.packageName
+                },
+                sizeBytes = size,
+                lastUsedMs = lastUsed,
+                isSystem = false,
+            )
+        }
+        out.sortWith(compareByDescending<UnusedApp> { it.sizeBytes }.thenBy { it.label })
+        return out
+    }
 }

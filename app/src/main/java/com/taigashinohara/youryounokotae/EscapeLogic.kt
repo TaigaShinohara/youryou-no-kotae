@@ -125,11 +125,24 @@ sealed class EscapeOutcome {
  *  repository's duplicate hashing (same digest, same 64KB
  *  streaming — a large file is never held in memory). */
 object EscapeHash {
+    internal const val BUFFER_SIZE = 128 * 1024
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+    internal fun toHex(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
     fun of(open: () -> InputStream?): Pair<String, Long>? {
         return try {
             open()?.use { input ->
                 val digest = MessageDigest.getInstance("SHA-256")
-                val buffer = ByteArray(64 * 1024)
+                val buffer = ByteArray(BUFFER_SIZE)
                 var total = 0L
                 while (true) {
                     val read = input.read(buffer)
@@ -139,7 +152,7 @@ object EscapeHash {
                         total += read
                     }
                 }
-                digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) } to total
+                toHex(digest.digest()) to total
             }
         } catch (e: Exception) {
             null
@@ -189,39 +202,108 @@ class EscapeEngine(private val dest: EscapeDest) {
         isCancelled: () -> Boolean,
         onBytes: (Long) -> Unit = {},
     ): EscapeOutcome {
-        // The source's own truth first: hash it once, streaming.
-        // An unreadable original fails before the destination is
-        // touched at all. The counted bytes — not the scan's
-        // claim — are what verification must match.
+        val existing = taken[item.name]
+        if (existing == null) {
+            // Fast single-pass path when no same-named file exists at
+            // the destination: open the source first so an unreadable
+            // original still fails before touching the destination,
+            // then stream and compute SHA-256 in one pass (halving
+            // source disk I/O), followed by the mandatory read-back
+            // verification from the destination.
+            val sourceInput = try {
+                openSource()
+            } catch (e: Exception) {
+                null
+            } ?: return EscapeOutcome.Failed(item, "元のファイルが読めませんでした")
+
+            val created = try {
+                dest.create(item.name)
+            } catch (e: Exception) {
+                null
+            }
+            if (created == null) {
+                try { sourceInput.close() } catch (_: Exception) {}
+                return EscapeOutcome.Failed(item, "コピー先にファイルを作れませんでした")
+            }
+            taken[created.name] = created
+
+            val digest = MessageDigest.getInstance("SHA-256")
+            var copied = 0L
+            var copyError = false
+            var cancelled = false
+            try {
+                sourceInput.use { inp ->
+                    val output = dest.openWrite(created)
+                    if (output == null) {
+                        copyError = true
+                    } else {
+                        output.use { out ->
+                            val buffer = ByteArray(EscapeHash.BUFFER_SIZE)
+                            while (true) {
+                                if (isCancelled()) {
+                                    cancelled = true
+                                    break
+                                }
+                                val read = inp.read(buffer)
+                                if (read < 0) break
+                                if (read > 0) {
+                                    out.write(buffer, 0, read)
+                                    digest.update(buffer, 0, read)
+                                    copied += read
+                                    onBytes(copied)
+                                }
+                            }
+                            if (!cancelled) out.flush()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                copyError = true
+            }
+            if (cancelled) {
+                val removed = dest.delete(created)
+                if (removed) taken.remove(created.name)
+                return EscapeOutcome.Cancelled(item, partialLeft = !removed)
+            }
+            if (copyError) {
+                val removed = dest.delete(created)
+                if (removed) taken.remove(created.name)
+                return EscapeOutcome.Failed(
+                    item, "コピーの途中で止まりました", partialLeft = !removed,
+                )
+            }
+            val sourceHash = EscapeHash.toHex(digest.digest())
+            val back = EscapeHash.of { dest.openRead(created) }
+            if (back == null || back.first != sourceHash || back.second != copied) {
+                val removed = dest.delete(created)
+                if (removed) taken.remove(created.name)
+                return EscapeOutcome.Failed(
+                    item, "コピー後の確認で、元と一致しませんでした", partialLeft = !removed,
+                )
+            }
+            return EscapeOutcome.Verified(item, created.name, sourceHash)
+        }
+
+        // A same-named file already exists: prove or rename, never
+        // overwrite. Hash the source first; an unreadable original
+        // fails before creating anything new.
         val source = EscapeHash.of(openSource)
             ?: return EscapeOutcome.Failed(item, "元のファイルが読めませんでした")
 
-        // A same-named file already there: prove or rename, never
-        // overwrite. Identical contents (size + hash) mean the
-        // escape already happened — possibly by an earlier run —
-        // and the honest answer is "already there", not a second
-        // copy under a new name.
-        val existing = taken[item.name]
-        var targetName = item.name
-        if (existing != null) {
-            val existingHash = if (existing.sizeBytes == source.second) {
-                EscapeHash.of { dest.openRead(existing) }
-            } else {
-                null
-            }
-            if (existingHash != null && existingHash.first == source.first &&
-                existingHash.second == source.second
-            ) {
-                return EscapeOutcome.AlreadyThere(item, existing.name, source.first)
-            }
-            targetName = EscapeLogic.uniqueName(item.name, taken.keys)
+        val existingHash = if (existing.sizeBytes == source.second) {
+            EscapeHash.of { dest.openRead(existing) }
+        } else {
+            null
         }
+        if (existingHash != null && existingHash.first == source.first &&
+            existingHash.second == source.second
+        ) {
+            return EscapeOutcome.AlreadyThere(item, existing.name, source.first)
+        }
+        val targetName = EscapeLogic.uniqueName(item.name, taken.keys)
 
         val created = dest.create(targetName)
             ?: return EscapeOutcome.Failed(item, "コピー先にファイルを作れませんでした")
-        // From here the file is OURS: any failure before
-        // verification removes it again, so the destination never
-        // keeps a copy this app cannot vouch for.
         taken[created.name] = created
 
         var copied = 0L
@@ -231,11 +313,13 @@ class EscapeEngine(private val dest: EscapeDest) {
             val input = openSource()
             val output = dest.openWrite(created)
             if (input == null || output == null) {
+                try { input?.close() } catch (_: Exception) {}
+                try { output?.close() } catch (_: Exception) {}
                 copyError = true
             } else {
                 input.use { inp ->
                     output.use { out ->
-                        val buffer = ByteArray(64 * 1024)
+                        val buffer = ByteArray(EscapeHash.BUFFER_SIZE)
                         while (true) {
                             if (isCancelled()) {
                                 cancelled = true

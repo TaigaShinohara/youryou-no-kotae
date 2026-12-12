@@ -391,8 +391,14 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences("youryou", MODE_PRIVATE) }
 
+    private var thumbnailLoaderInitialized = false
     /** Lazily-loaded thumbnails for the omakase content list (v0.7). */
-    private val thumbnailLoader by lazy { ThumbnailLoader(contentResolver) }
+    private val thumbnailLoader by lazy {
+        thumbnailLoaderInitialized = true
+        ThumbnailLoader(contentResolver)
+    }
+    /** Cached app icons for the sleeping-apps list so scrolling avoids repeated PackageManager IPC. */
+    private val appIconCache = HashMap<String, android.graphics.drawable.Drawable?>()
 
     // ---- lifecycle -------------------------------------------------------
 
@@ -719,11 +725,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun readDataStatFs(): StatFs? = try {
+        StatFs(Environment.getDataDirectory().absolutePath)
+    } catch (e: Exception) { null }
+
     /** Device free-space ratio (0.0–1.0) for the character's
      *  auxiliary pressure rule (UX-04); null when it cannot be read. */
-    private fun freeSpaceRatio(): Double? = try {
-        val fs = StatFs(Environment.getDataDirectory().absolutePath)
-        if (fs.totalBytes > 0) fs.availableBytes.toDouble() / fs.totalBytes.toDouble() else null
+    private fun freeSpaceRatio(fs: StatFs? = readDataStatFs()): Double? = try {
+        if (fs != null && fs.totalBytes > 0) fs.availableBytes.toDouble() / fs.totalBytes.toDouble() else null
     } catch (e: Exception) { null }
 
     /**
@@ -733,9 +742,8 @@ class MainActivity : AppCompatActivity() {
      * the storage cannot be measured — the figure is then simply not
      * shown, never faked.
      */
-    private fun storageShares(freeableBytes: Long): StorageLogic.Shares? = try {
-        val fs = StatFs(Environment.getDataDirectory().absolutePath)
-        StorageLogic.shares(
+    private fun storageShares(freeableBytes: Long, fs: StatFs? = readDataStatFs()): StorageLogic.Shares? = try {
+        if (fs == null) null else StorageLogic.shares(
             totalBytes = fs.totalBytes,
             usedBytes = fs.totalBytes - fs.availableBytes,
             freeableBytes = freeableBytes,
@@ -865,15 +873,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun loadUnusedApps(): List<UnusedApp> {
         val repo = UnusedAppRepository(this)
-        val granted = repo.hasAccess()
-        val raw = if (granted) {
-            try { repo.loadRaw() } catch (e: Exception) { emptyList() }
-        } else {
+        if (!repo.hasAccess()) return emptyList()
+        return try {
+            repo.loadUnusedCandidates(System.currentTimeMillis(), packageName)
+        } catch (e: Exception) {
             emptyList()
         }
-        return UnusedAppLogic.visibleApps(
-            granted, raw, System.currentTimeMillis(), packageName,
-        )
     }
 
     override fun onResume() {
@@ -1221,6 +1226,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopScanPresentation()
+        if (thumbnailLoaderInitialized) thumbnailLoader.shutdown()
+        appIconCache.clear()
         super.onDestroy()
     }
 
@@ -1248,8 +1255,10 @@ class MainActivity : AppCompatActivity() {
      *  copy on the SSD is real either way, but the caller must
      *  not let the user believe it is remembered when it is
      *  not — finishEscape says so in that case. */
-    private fun saveEscapeRecord(record: EscapeRecord): Boolean {
-        val merged = escapedRecords() + (record.uriString to record)
+    private fun saveEscapeRecords(records: List<EscapeRecord>): Boolean {
+        if (records.isEmpty()) return true
+        val merged = LinkedHashMap(escapedRecords())
+        for (record in records) merged[record.uriString] = record
         return prefsEdit {
             putStringSet("escapedRecords", EscapeRecords.encode(merged.values))
         }
@@ -1631,7 +1640,7 @@ class MainActivity : AppCompatActivity() {
         escapeDialog?.setCanceledOnTouchOutside(true)
         val now = System.currentTimeMillis()
         val escapedUris = HashSet<String>()
-        var recordSaveFailed = false
+        val newRecords = ArrayList<EscapeRecord>()
         for (outcome in outcomes) {
             val destName: String
             val hash: String
@@ -1646,25 +1655,25 @@ class MainActivity : AppCompatActivity() {
                 }
                 else -> continue
             }
-            val saved = saveEscapeRecord(
-                EscapeRecord(
-                    outcome.item.uriString, destName,
-                    outcome.item.sizeBytes, hash, now,
-                )
+            newRecords += EscapeRecord(
+                outcome.item.uriString, destName,
+                outcome.item.sizeBytes, hash, now,
             )
-            if (!saved) recordSaveFailed = true
             escapedUris += outcome.item.uriString
         }
-        reloadCandidates()
+        val recordSaveFailed = !saveEscapeRecords(newRecords)
+        // Originals are never modified by escaping; apply the updated
+        // escape records in memory instead of re-scanning MediaStore
+        // synchronously on the UI thread.
+        allCandidates = applyEscaped(allCandidates)
         // The escaped items were decided about: their picks (if
         // any) are spent, so the confirm bar does not resurrect
         // them as still-to-decide.
         selected.keys.removeAll(escapedUris)
+        val candidatesByUri = allCandidates.associateBy { it.uriString }
         val verifiedItems = outcomes
             .filter { it.isEscaped }
-            .mapNotNull { outcome ->
-                allCandidates.firstOrNull { it.uriString == outcome.item.uriString }
-            }
+            .mapNotNull { outcome -> candidatesByUri[outcome.item.uriString] }
         renderEscapeResult(outcomes, unstarted, verifiedItems)
         // v0.18: the copies verified — that much the result
         // above states truly. But if REMEMBERING one failed,
@@ -1787,17 +1796,17 @@ class MainActivity : AppCompatActivity() {
      *  freeable slice — nothing has been measured yet. */
     private fun showNow() {
         syncNav(ID_NAV_NOW)
-        val totalBytes = allCandidates.sumOf { it.sizeBytes }
+        val fs = readDataStatFs()
+        val totalBytes = if (hasScanned) allCandidates.sumOf { it.sizeBytes } else 0L
         // M2: before the first scan nothing has been seen, so the
         // character must not show the 「すっきり」 face that an empty
         // candidate list would give. NORMAL is the neutral face the
         // scanning screen already uses while it looks ("探しています").
         val mood = if (hasScanned) {
-            CharacterLogic.moodFor(totalBytes, freeSpaceRatio())
+            CharacterLogic.moodFor(totalBytes, freeSpaceRatio(fs))
         } else {
             CharacterMood.NORMAL
         }
-        val targets = CandidateLogic.omakaseTargets(allCandidates, keptUris())
         val line = if (hasScanned) {
             CharacterLogic.lineFor(mood, allCandidates.isNotEmpty())
         } else {
@@ -1835,8 +1844,12 @@ class MainActivity : AppCompatActivity() {
         // under the hero, not a second hero beside it. Shown only
         // when storage was measurable. Before a scan there is no
         // freeable slice to show.
-        val freeableBytes = if (hasScanned) targets.sumOf { it.sizeBytes } else 0L
-        storageShares(freeableBytes)?.let { shares ->
+        val freeableBytes = if (hasScanned) {
+            CandidateLogic.omakaseTargets(allCandidates, keptUris()).sumOf { it.sizeBytes }
+        } else {
+            0L
+        }
+        storageShares(freeableBytes, fs)?.let { shares ->
             col.addView(buildStorageFigure(shares), matchWrap())
         }
         // No 「詳細を見る」 button here: the bottom navigation's
@@ -1960,7 +1973,8 @@ class MainActivity : AppCompatActivity() {
         // waits below, one by one. A disabled button that does
         // nothing was the alternative; the reason line won because
         // it tells the user where the candidates went instead.
-        val targets = CandidateLogic.omakaseTargets(allCandidates, keptUris())
+        val kept = keptUris()
+        val targets = CandidateLogic.omakaseTargets(allCandidates, kept)
         if (targets.isNotEmpty()) {
             val omakase = filledButton("おまかせで空ける").apply {
                 id = ID_OMAKASE_BUTTON
@@ -1968,7 +1982,7 @@ class MainActivity : AppCompatActivity() {
             }
             col.addView(omakase, matchWrap())
         } else if (allCandidates.isNotEmpty()) {
-            col.addView(bodyText(CandidateLogic.omakaseEmptyLine(allCandidates, keptUris())))
+            col.addView(bodyText(CandidateLogic.omakaseEmptyLine(allCandidates, kept)))
         }
         // No title (nav label duplicate) and no intro sentence (it only
         // restated the title). Category rows are the content.
@@ -1976,7 +1990,6 @@ class MainActivity : AppCompatActivity() {
         // decision: kept items leave the counts and live in their own
         // list at the end, so a decision once made stays visible as
         // made instead of silently reappearing (UX-05).
-        val kept = keptUris()
         val grouped = CandidateLogic.byCategory(CandidateLogic.activeItems(allCandidates, kept))
         // The category bars are relative to the biggest category, so
         // the sizes compare at a glance (v0.8).
@@ -2177,9 +2190,16 @@ class MainActivity : AppCompatActivity() {
         val icon = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             contentDescription = null
-            try {
-                setImageDrawable(packageManager.getApplicationIcon(app.packageName))
-            } catch (e: Exception) {
+            val cached = appIconCache.getOrPut(app.packageName) {
+                try {
+                    packageManager.getApplicationIcon(app.packageName)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (cached != null) {
+                setImageDrawable(cached)
+            } else {
                 setImageResource(android.R.drawable.sym_def_app_icon)
             }
         }
@@ -2317,6 +2337,7 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(back, wrapWrap())
         rootLayout.addView(titleText("残したもの"))
         val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var maxSizeBytes = keptItems.maxOfOrNull { it.sizeBytes } ?: 0L
         lateinit var adapter: RecycledViewAdapter<Candidate>
         fun refresh() {
             val fresh = CandidateLogic.keptItems(allCandidates, keptUris())
@@ -2325,14 +2346,12 @@ class MainActivity : AppCompatActivity() {
                 showKeptList()
                 return
             }
+            maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
             adapter.submit(fresh)
             refreshConfirmBar(confirmSlot)
         }
         adapter = RecycledViewAdapter(keptItems) { c ->
-            candidateCard(
-                c, isKept = true,
-                maxSizeBytes = adapter.items.maxOfOrNull { it.sizeBytes } ?: 0L,
-            ) { refresh() }
+            candidateCard(c, isKept = true, maxSizeBytes = maxSizeBytes) { refresh() }
         }
         rootLayout.addView(
             recycledList(adapter),
@@ -2406,11 +2425,16 @@ class MainActivity : AppCompatActivity() {
         }
         rootLayout.addView(back, wrapWrap())
         rootLayout.addView(titleText(CandidateLogic.categoryLabel(cat, items)))
+        val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var currentItems = items
+        var maxSizeBytes = items.maxOfOrNull { it.sizeBytes } ?: 0L
+        lateinit var adapter: RecycledViewAdapter<Candidate>
         // Ordering (v0.12, gap U1): one quiet chip row — the order
-        // changes, nothing else does. Sorting lives inside the
-        // category list, where the picking happens; the category
-        // rows on Detail keep their fixed order.
-        rootLayout.addView(sortRow(cat, items))
+        // changes, nothing else does. Sorting updates the adapter in
+        // place without tearing down the RecyclerView.
+        rootLayout.addView(sortRow {
+            adapter.submit(CandidateLogic.sortedFor(detailSort, currentItems))
+        })
         // The cards live in a RecyclerView (v0.16): this list is
         // where the device-scale categories land — 62,702 old
         // downloads on the user's device — and building every card
@@ -2419,27 +2443,23 @@ class MainActivity : AppCompatActivity() {
         // window of cards ever exists. Only undecided items here:
         // keeping one moves it to the kept list at the end of
         // Detail (UX-05), it does not stay in place.
-        val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        lateinit var adapter: RecycledViewAdapter<Candidate>
-        // After a keep / pick, re-derive the list and rebind the
-        // window in place: the screen is not rebuilt, so the
-        // scroll position survives the action.
+        // After a keep / pick, re-derive only this category's list and
+        // rebind the window in place: the screen is not rebuilt, so
+        // the scroll position survives the action.
         fun refresh() {
-            val fresh = CandidateLogic.byCategory(
-                CandidateLogic.activeItems(allCandidates, keptUris())
-            )[cat]
-            if (fresh == null) {
+            val kept = keptUris()
+            val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
+            if (fresh.isEmpty()) {
                 showDetail()
                 return
             }
+            currentItems = fresh
+            maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
             adapter.submit(CandidateLogic.sortedFor(detailSort, fresh))
             refreshConfirmBar(confirmSlot)
         }
         adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, items)) { c ->
-            candidateCard(
-                c, isKept = false,
-                maxSizeBytes = adapter.items.maxOfOrNull { it.sizeBytes } ?: 0L,
-            ) { refresh() }
+            candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes) { refresh() }
         }
         rootLayout.addView(
             recycledList(adapter),
@@ -2452,14 +2472,15 @@ class MainActivity : AppCompatActivity() {
 
     /** The category list's ordering control: three M3 choice chips,
      *  exactly one checked — the current [detailSort]. Tapping
-     *  another re-renders the same category in the new order. */
-    private fun sortRow(cat: CandidateCategory, items: List<Candidate>): View {
+     *  another re-orders the list in place. */
+    private fun sortRow(onSortChanged: () -> Unit): View {
         val row = LinearLayout(this).apply {
             id = ID_SORT_ROW
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(4), 0, dp(8))
         }
+        val chips = ArrayList<Pair<DetailSort, Chip>>(DetailSort.entries.size)
         for (sort in DetailSort.entries) {
             val chip = Chip(this).apply {
                 text = sort.label
@@ -2473,10 +2494,14 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (detailSort != sort) {
                         detailSort = sort
-                        showCategory(cat, items)
+                        for ((s, c) in chips) c.isChecked = (s == sort)
+                        onSortChanged()
+                    } else {
+                        isChecked = true
                     }
                 }
             }
+            chips += sort to chip
             row.addView(
                 chip,
                 wrapWrap().apply { if (sort.ordinal > 0) marginStart = dp(8) },
@@ -2581,8 +2606,9 @@ class MainActivity : AppCompatActivity() {
             setColorFilter(colorOf(MaterialR.attr.colorOnSurfaceVariant))
             tag = c.uriString
         }
-        header.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(56)))
-        thumbnailLoader.load(c.uriString, dp(112)) { bmp ->
+        val thumbPx = dp(56)
+        header.addView(thumb, LinearLayout.LayoutParams(thumbPx, thumbPx))
+        thumbnailLoader.load(c.uriString, thumbPx) { bmp ->
             if (bmp != null && thumb.tag == c.uriString) {
                 thumb.clearColorFilter()
                 thumb.setImageBitmap(bmp)
@@ -2765,8 +2791,9 @@ class MainActivity : AppCompatActivity() {
             tag = c.uriString
             setOnClickListener { showPreview(c, isKept, onChanged) }
         }
-        header.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(56)))
-        thumbnailLoader.load(c.uriString, dp(112)) { bmp ->
+        val thumbPx = dp(56)
+        header.addView(thumb, LinearLayout.LayoutParams(thumbPx, thumbPx))
+        thumbnailLoader.load(c.uriString, thumbPx) { bmp ->
             if (bmp != null && thumb.tag == c.uriString) {
                 thumb.clearColorFilter()
                 thumb.setImageBitmap(bmp)
@@ -2810,7 +2837,6 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 if (isKept) unmarkKept(c.uriString) else markKept(c.uriString)
                 selected.remove(c.uriString)
-                reloadCandidates()
                 onChanged()
             }
         }
@@ -3177,7 +3203,6 @@ class MainActivity : AppCompatActivity() {
                 if (isKept) unmarkKept(c.uriString) else markKept(c.uriString)
                 selected.remove(c.uriString)
                 previewDialog?.dismiss()
-                reloadCandidates()
                 onChanged()
             }
         }

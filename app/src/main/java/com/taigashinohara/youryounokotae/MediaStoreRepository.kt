@@ -54,6 +54,10 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
          * modified time changed is simply a different key.
          */
         private val hashCache = ConcurrentHashMap<String, String>()
+        private const val MAX_HASH_CACHE_ENTRIES = 4096
+        private const val HASH_BUFFER_SIZE = 128 * 1024
+        private const val PREFIX_CHECK_THRESHOLD_BYTES = 64 * 1024L
+        private const val PREFIX_CHECK_BYTES = 8 * 1024
 
         /**
          * Maps raw trashed items from every collection to candidates.
@@ -73,16 +77,18 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                 backup = BackupStatus.UNKNOWN,
                 reason = "ゴミ箱の中",
             )
-            return images.map { map(it, CandidateCategory.LARGE_PHOTO) } +
-                videos.map { map(it, CandidateCategory.LARGE_VIDEO) } +
-                downloads.map {
-                    map(
-                        it,
-                        if (it.name.endsWith(".apk", ignoreCase = true))
-                            CandidateCategory.INSTALLER
-                        else CandidateCategory.OLD_DOWNLOAD,
-                    )
-                }
+            val out = ArrayList<Candidate>(images.size + videos.size + downloads.size)
+            for (item in images) out += map(item, CandidateCategory.LARGE_PHOTO)
+            for (item in videos) out += map(item, CandidateCategory.LARGE_VIDEO)
+            for (item in downloads) {
+                out += map(
+                    item,
+                    if (item.name.endsWith(".apk", ignoreCase = true))
+                        CandidateCategory.INSTALLER
+                    else CandidateCategory.OLD_DOWNLOAD,
+                )
+            }
+            return out
         }
 
         /**
@@ -108,6 +114,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             }
     }
 
+    private data class DupKey(val name: String, val size: Long)
+
     data class RawItem(
         val uri: Uri, val name: String, val size: Long,
         val dateAddedSec: Long, val path: String, val isVideo: Boolean,
@@ -122,6 +130,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
          *  report one — WideScanLogic then falls back to the
          *  extension, never to a guess. */
         val mimeType: String = "",
+        /** Underlying MediaStore _ID for O(1) deduplication without URI string parsing. */
+        val id: Long = 0L,
     )
 
     /** One collection query's result (v0.18): the rows that
@@ -155,7 +165,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                 if (trashedOnly) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE,
             )
         }
-        val out = mutableListOf<RawItem>()
+        var out = ArrayList<RawItem>()
         var failed = false
         try {
             // A null cursor is the provider's "nothing here"
@@ -163,6 +173,8 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             // does not serve): an empty range, not a failed one.
             // Only an exception marks the range failed.
             resolver.query(collection, projection, args, null)?.use { c ->
+                val expected = c.count
+                if (expected > 0) out = ArrayList(expected)
                 val idI = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val nameI = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val sizeI = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -179,8 +191,9 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     if (onRows != null && out.size % ROW_PROGRESS_INTERVAL == 0) {
                         onRows(out.size)
                     }
+                    val rowId = c.getLong(idI)
                     out += RawItem(
-                        uri = ContentUris.withAppendedId(collection, c.getLong(idI)),
+                        uri = ContentUris.withAppendedId(collection, rowId),
                         name = c.getString(nameI) ?: "(名前なし)",
                         size = c.getLong(sizeI),
                         dateAddedSec = c.getLong(dateI),
@@ -192,6 +205,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                             c.getLong(modifiedI) else 0L,
                         mimeType = if (mimeI >= 0 && !c.isNull(mimeI))
                             c.getString(mimeI) ?: "" else "",
+                        id = rowId,
                     )
                 }
             }
@@ -298,10 +312,11 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         // a large recent document sitting in Download/ was nobody's
         // candidate before, and the wide rules are what claim it.
         val wideNew: List<RawItem>
-        val wideEligibleUris: Set<String>
         if (wideAccess) {
-            val seenIds = (images + videos + downloads)
-                .mapNotNull { it.uri.lastPathSegment }.toSet()
+            val seenIds = HashSet<Long>(images.size + videos.size + downloads.size)
+            for (item in images) seenIds.add(item.id)
+            for (item in videos) seenIds.add(item.id)
+            for (item in downloads) seenIds.add(item.id)
             emit(ScanProgress(ScanStage.FILES, examinedCount = examined))
             attemptedRanges++
             val wideOutcome = queryFiles { rows ->
@@ -310,111 +325,134 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             if (wideOutcome.failed) failedRanges += "files"
             val wideRows = wideOutcome.items
             examined += wideRows.size
-            wideNew = wideRows.filter { item ->
-                item.uri.lastPathSegment !in seenIds &&
-                    !WideScanLogic.isMedia(item.name, item.mimeType)
+            val filtered = ArrayList<RawItem>()
+            for (item in wideRows) {
+                if (item.id !in seenIds && !WideScanLogic.isMedia(item.name, item.mimeType)) {
+                    filtered += item
+                }
             }
-            wideEligibleUris = (downloads + wideNew)
-                .filter { !WideScanLogic.isMedia(it.name, it.mimeType) }
-                .mapTo(HashSet()) { it.uri.toString() }
+            wideNew = filtered
         } else {
             wideNew = emptyList()
-            wideEligibleUris = emptySet()
         }
 
         emit(ScanProgress(ScanStage.CLASSIFY, examinedCount = examined))
-        val all = images + videos + downloads + wideNew
         // Duplicate candidates: same display name AND same size, size > 0.
-        val dupKeys = all.filter { it.size > 0 }
-            .groupBy { it.name to it.size }
-            .filterValues { it.size > 1 }.keys
+        // Counting occurrences in a single HashMap avoids allocating a
+        // concatenated list and avoids per-key ArrayLists for singletons.
+        val dupCounts = HashMap<DupKey, Int>(
+            (images.size + videos.size + downloads.size + wideNew.size).coerceAtLeast(16)
+        )
+        fun countDups(list: List<RawItem>) {
+            for (item in list) {
+                if (item.size > 0L) {
+                    val key = DupKey(item.name, item.size)
+                    val prev = dupCounts[key]
+                    dupCounts[key] = if (prev == null) 1 else prev + 1
+                }
+            }
+        }
+        countDups(images)
+        countDups(videos)
+        countDups(downloads)
+        countDups(wideNew)
 
         val nowSec = System.currentTimeMillis() / 1000
         val oldCutoff = nowSec - TimeUnit.DAYS.toSeconds(OLD_DOWNLOAD_DAYS)
-        val downloadUris = downloads.map { it.uri }.toSet()
-        // The image-kind rules (screenshot, large photo) may only
-        // claim rows the images collection reported. Before v0.13
-        // "not a video, not a download" implied "an image"; the
-        // wide scan's non-media rows break that implication, so the
-        // guard is explicit now — a PDF in a folder named
-        // "screenshots" is a document, never a screenshot.
-        val imageUris = images.map { it.uri }.toSet()
 
-        val out = mutableListOf<Candidate>()
-        for (item in all) {
-            val isScreenshot = item.uri in imageUris &&
-                (item.path.contains("screenshot", ignoreCase = true) ||
-                    item.name.startsWith("Screenshot", ignoreCase = true))
-            val category: CandidateCategory
-            val reason: String
-            when {
-                // Downloaded installers are unambiguous by extension and
-                // are a stage-A kind in concept v3, so they are classified
-                // before the duplicate / old-download rules.
-                item.name.endsWith(".apk", ignoreCase = true) -> {
-                    category = CandidateCategory.INSTALLER
-                    reason = "ダウンロードしたインストーラです"
+        val out = ArrayList<Candidate>()
+        val dupPairs = ArrayList<Pair<Candidate, RawItem>>()
+        var foundBytes = 0L
+
+        fun classifyList(
+            list: List<RawItem>,
+            isImageCollection: Boolean,
+            isDownloadCollection: Boolean,
+            allowWide: Boolean,
+        ) {
+            for (item in list) {
+                val isScreenshot = isImageCollection &&
+                    (item.path.contains("screenshot", ignoreCase = true) ||
+                        item.name.startsWith("Screenshot", ignoreCase = true))
+                val category: CandidateCategory
+                val reason: String
+                when {
+                    // Downloaded installers are unambiguous by extension and
+                    // are a stage-A kind in concept v3, so they are classified
+                    // before the duplicate / old-download rules.
+                    item.name.endsWith(".apk", ignoreCase = true) -> {
+                        category = CandidateCategory.INSTALLER
+                        reason = "ダウンロードしたインストーラです"
+                    }
+                    item.size > 0L && (dupCounts[DupKey(item.name, item.size)] ?: 0) > 1 -> {
+                        category = CandidateCategory.DUPLICATE
+                        reason = "同じ名前・同じ大きさが複数（中身は未確認）"
+                    }
+                    isScreenshot -> {
+                        category = CandidateCategory.SCREENSHOT
+                        reason = "スクリーンショットです"
+                    }
+                    item.isVideo && item.size >= LARGE_VIDEO_BYTES -> {
+                        category = CandidateCategory.LARGE_VIDEO
+                        // No size here: the card's chip already shows it
+                        // (duplicate display, MINIMAL_AUDIT_v1).
+                        reason = "大きな動画です"
+                    }
+                    isDownloadCollection && item.dateAddedSec in 1 until oldCutoff -> {
+                        category = CandidateCategory.OLD_DOWNLOAD
+                        reason = "${OLD_DOWNLOAD_DAYS}日以上前のダウンロード"
+                    }
+                    isImageCollection && item.size >= LARGE_PHOTO_BYTES -> {
+                        category = CandidateCategory.LARGE_PHOTO
+                        reason = "大きな写真です"
+                    }
+                    // The wide scan (v0.13): a non-media file none of
+                    // the media rules claimed. WideScanLogic decides —
+                    // excluded ranges (Android/ and friends), media and
+                    // small recent files all come back null and are
+                    // simply not candidates.
+                    allowWide && !WideScanLogic.isMedia(item.name, item.mimeType) -> {
+                        val wideCategory = WideScanLogic.classify(
+                            item.name, item.mimeType, item.size,
+                            item.dateAddedSec, nowSec, item.path,
+                        ) ?: continue
+                        category = wideCategory
+                        reason = WideScanLogic.reasonFor(
+                            wideCategory, item.size, item.dateAddedSec, nowSec,
+                        )
+                    }
+                    else -> continue
                 }
-                (item.name to item.size) in dupKeys -> {
-                    category = CandidateCategory.DUPLICATE
-                    reason = "同じ名前・同じ大きさが複数（中身は未確認）"
+                val candidate = Candidate(
+                    uriString = item.uri.toString(),
+                    name = item.name,
+                    category = category,
+                    sizeBytes = item.size,
+                    dateAddedSec = item.dateAddedSec,
+                    backup = BackupStatus.UNKNOWN,
+                    reason = reason,
+                    durationMs = if (item.isVideo) item.durationMs else 0L,
+                )
+                out += candidate
+                foundBytes += candidate.sizeBytes
+                if (category == CandidateCategory.DUPLICATE) {
+                    dupPairs += candidate to item
                 }
-                isScreenshot -> {
-                    category = CandidateCategory.SCREENSHOT
-                    reason = "スクリーンショットです"
-                }
-                item.isVideo && item.size >= LARGE_VIDEO_BYTES -> {
-                    category = CandidateCategory.LARGE_VIDEO
-                    // No size here: the card's chip already shows it
-                    // (duplicate display, MINIMAL_AUDIT_v1).
-                    reason = "大きな動画です"
-                }
-                item.uri in downloadUris && item.dateAddedSec in 1 until oldCutoff -> {
-                    category = CandidateCategory.OLD_DOWNLOAD
-                    reason = "${OLD_DOWNLOAD_DAYS}日以上前のダウンロード"
-                }
-                item.uri in imageUris && item.size >= LARGE_PHOTO_BYTES -> {
-                    category = CandidateCategory.LARGE_PHOTO
-                    reason = "大きな写真です"
-                }
-                // The wide scan (v0.13): a non-media file none of
-                // the media rules claimed. WideScanLogic decides —
-                // excluded ranges (Android/ and friends), media and
-                // small recent files all come back null and are
-                // simply not candidates. Only reached under the
-                // grant: wideEligibleUris is empty without it.
-                wideAccess && item.uri.toString() in wideEligibleUris -> {
-                    val wideCategory = WideScanLogic.classify(
-                        item.name, item.mimeType, item.size,
-                        item.dateAddedSec, nowSec, item.path,
-                    ) ?: continue
-                    category = wideCategory
-                    reason = WideScanLogic.reasonFor(
-                        wideCategory, item.size, item.dateAddedSec, nowSec,
-                    )
-                }
-                else -> continue
             }
-            out += Candidate(
-                uriString = item.uri.toString(),
-                name = item.name,
-                category = category,
-                sizeBytes = item.size,
-                dateAddedSec = item.dateAddedSec,
-                backup = BackupStatus.UNKNOWN,
-                reason = reason,
-                durationMs = if (item.isVideo) item.durationMs else 0L,
-            )
         }
+
+        classifyList(images, isImageCollection = true, isDownloadCollection = false, allowWide = false)
+        classifyList(videos, isImageCollection = false, isDownloadCollection = false, allowWide = false)
+        classifyList(downloads, isImageCollection = false, isDownloadCollection = true, allowWide = wideAccess)
+        classifyList(wideNew, isImageCollection = false, isDownloadCollection = false, allowWide = wideAccess)
+
         // Duplicate content verification (v0.12, gap F1): hash ONLY
         // the duplicate-category items — the one place a claim was
         // still unverified — and let DuplicateLogic decide what the
         // hashes prove. Runs inside the scan's load, so the reading
         // happens on the scan's background thread; the process-wide
         // cache keeps later reloads from re-reading contents.
-        val dupItems = out.filter { it.category == CandidateCategory.DUPLICATE }
-        val foundBytes = out.sumOf { it.sizeBytes }
-        if (dupItems.isEmpty()) {
+        if (dupPairs.isEmpty()) {
             // Classification was the last stage: this event
             // completes it (ScanProgressLogic.fraction).
             emit(
@@ -429,29 +467,91 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             ScanProgress(
                 ScanStage.VERIFY, examinedCount = examined,
                 foundCount = out.size, foundBytes = foundBytes,
-                verifyDone = 0, verifyTotal = dupItems.size,
+                verifyDone = 0, verifyTotal = dupPairs.size,
             )
         )
-        val rawByUri = all.associateBy { it.uri.toString() }
-        val hashes = HashMap<String, String?>()
-        for ((index, item) in dupItems.withIndex()) {
-            val raw = rawByUri[item.uriString] ?: continue
-            hashes[item.uriString] = contentHash(raw)
-            val done = index + 1
-            if (done % VERIFY_PROGRESS_INTERVAL == 0 || done == dupItems.size) {
+        val hashes = HashMap<String, String?>(dupPairs.size)
+        val buffer = ByteArray(HASH_BUFFER_SIZE)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var done = 0
+        fun recordProgress() {
+            done++
+            if (done % VERIFY_PROGRESS_INTERVAL == 0 || done == dupPairs.size) {
                 emit(
                     ScanProgress(
                         ScanStage.VERIFY, examinedCount = examined,
                         foundCount = out.size, foundBytes = foundBytes,
-                        verifyDone = done, verifyTotal = dupItems.size,
+                        verifyDone = done, verifyTotal = dupPairs.size,
                     )
                 )
+            }
+        }
+
+        val groups = dupPairs.groupBy { DupKey(it.second.name, it.second.size) }
+        for ((key, group) in groups) {
+            if (key.size > PREFIX_CHECK_THRESHOLD_BYTES && group.size > 1) {
+                // Fast 8 KB prefix pre-check for large files: if a
+                // member's first 8 KB hash is unique within its
+                // (name, size) group, its full SHA-256 cannot match
+                // any sibling — skip reading the remaining megabytes.
+                val prefixes = ArrayList<String?>(group.size)
+                val prefixCounts = HashMap<String, Int>(group.size)
+                for ((_, raw) in group) {
+                    val cached = hashCache[cacheKey(raw)]
+                    if (cached != null) {
+                        prefixes += null
+                    } else {
+                        val p = prefixHash(raw, digest, buffer)
+                        prefixes += p
+                        if (p != null) {
+                            prefixCounts[p] = (prefixCounts[p] ?: 0) + 1
+                        }
+                    }
+                }
+                for (i in group.indices) {
+                    val (candidate, raw) = group[i]
+                    val p = prefixes[i]
+                    hashes[candidate.uriString] = if (p != null && (prefixCounts[p] ?: 0) == 1) {
+                        "prefix:$p"
+                    } else {
+                        contentHash(raw, digest, buffer)
+                    }
+                    recordProgress()
+                }
+            } else {
+                for ((candidate, raw) in group) {
+                    hashes[candidate.uriString] = contentHash(raw, digest, buffer)
+                    recordProgress()
+                }
             }
         }
         return CandidateLoad(
             DuplicateLogic.applyVerification(out, hashes),
             failedRanges, attemptedRanges,
         )
+    }
+
+    private fun cacheKey(item: RawItem): String =
+        "${item.uri}|${item.size}|${item.dateModifiedSec}"
+
+    private fun prefixHash(item: RawItem, digest: MessageDigest, buffer: ByteArray): String? {
+        return try {
+            resolver.openInputStream(item.uri)?.use { input ->
+                digest.reset()
+                var remaining = PREFIX_CHECK_BYTES
+                while (remaining > 0) {
+                    val read = input.read(buffer, 0, remaining)
+                    if (read < 0) break
+                    if (read > 0) {
+                        digest.update(buffer, 0, read)
+                        remaining -= read
+                    }
+                }
+                EscapeHash.toHex(digest.digest())
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /**
@@ -461,24 +561,26 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
      * the content cannot be opened or read: that item then stays
      * honestly 「未確認」, never a guessed match.
      */
-    private fun contentHash(item: RawItem): String? {
-        val key = "${item.uri}|${item.size}|${item.dateModifiedSec}"
+    private fun contentHash(item: RawItem, digest: MessageDigest, buffer: ByteArray): String? {
+        val key = cacheKey(item)
         hashCache[key]?.let { return it }
         val hash = try {
             resolver.openInputStream(item.uri)?.use { input ->
-                val digest = MessageDigest.getInstance("SHA-256")
-                val buffer = ByteArray(64 * 1024)
+                digest.reset()
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
                     if (read > 0) digest.update(buffer, 0, read)
                 }
-                digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+                EscapeHash.toHex(digest.digest())
             }
         } catch (e: Exception) {
             null
         }
-        if (hash != null) hashCache[key] = hash
+        if (hash != null) {
+            if (hashCache.size >= MAX_HASH_CACHE_ENTRIES) hashCache.clear()
+            hashCache[key] = hash
+        }
         return hash
     }
 
@@ -520,13 +622,15 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         // only non-media ones (media is the collections' business).
         // Reading the trash needs no all-files grant: these are
         // items already in the OS trash, shown for restoring.
-        val seenIds = (images + videos + downloads)
-            .mapNotNull { it.uri.lastPathSegment }.toSet()
+        val seenIds = HashSet<Long>(images.size + videos.size + downloads.size)
+        for (item in images) seenIds.add(item.id)
+        for (item in videos) seenIds.add(item.id)
+        for (item in downloads) seenIds.add(item.id)
         attemptedRanges++
         val wideOutcome = queryFiles(trashedOnly = true)
         if (wideOutcome.failed) failedRanges += "files"
         val wideTrashed = wideOutcome.items.filter { item ->
-            item.uri.lastPathSegment !in seenIds &&
+            item.id !in seenIds &&
                 !WideScanLogic.isMedia(item.name, item.mimeType)
         }
         return TrashedLoad(

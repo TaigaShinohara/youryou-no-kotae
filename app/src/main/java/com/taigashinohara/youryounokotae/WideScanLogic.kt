@@ -78,10 +78,10 @@ object WideScanLogic {
         return name.substring(dot + 1).lowercase()
     }
 
-    fun isMediaMime(mimeType: String): Boolean {
-        val m = mimeType.lowercase()
-        return m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/")
-    }
+    fun isMediaMime(mimeType: String): Boolean =
+        mimeType.startsWith("image/", ignoreCase = true) ||
+            mimeType.startsWith("video/", ignoreCase = true) ||
+            mimeType.startsWith("audio/", ignoreCase = true)
 
     /** Media by mime OR by extension (mime columns can be empty):
      *  such a file belongs to the media collections, not here. */
@@ -98,11 +98,24 @@ object WideScanLogic {
      * grant does not lift it.
      */
     fun isExcludedPath(relativePath: String): Boolean {
-        val segments = relativePath.replace('\\', '/')
-            .split('/').filter { it.isNotEmpty() }
-        if (segments.isEmpty()) return false
-        if (segments.first().equals("Android", ignoreCase = true)) return true
-        return segments.any { it.startsWith(".") }
+        val len = relativePath.length
+        var i = 0
+        var firstChecked = false
+        while (i < len) {
+            while (i < len && (relativePath[i] == '/' || relativePath[i] == '\\')) i++
+            if (i >= len) break
+            val start = i
+            while (i < len && relativePath[i] != '/' && relativePath[i] != '\\') i++
+            val segLen = i - start
+            if (!firstChecked) {
+                firstChecked = true
+                if (segLen == 7 && relativePath.regionMatches(start, "Android", 0, 7, ignoreCase = true)) {
+                    return true
+                }
+            }
+            if (relativePath[start] == '.') return true
+        }
+        return false
     }
 
     /**

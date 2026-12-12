@@ -47,46 +47,81 @@ class CharacterView(context: Context) : View(context) {
             invalidate()
         }
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val auxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val rect = RectF()
+    private var colorsResolved = false
+    private var cushionColor = 0
+    private var primaryColor = 0
 
     private fun role(attr: Int): Int = MaterialColors.getColor(this, attr, 0)
+
+    private fun ensureColors() {
+        if (colorsResolved) return
+        bodyPaint.color = androidx.core.content.ContextCompat.getColor(context, R.color.character_body)
+        val onPrimaryContainer = role(MaterialR.attr.colorOnPrimaryContainer)
+        linePaint.color = onPrimaryContainer
+        facePaint.color = onPrimaryContainer
+        boxPaint.color = role(MaterialR.attr.colorSecondaryContainer)
+        boxStroke.color = role(MaterialR.attr.colorOnSecondaryContainer)
+        cushionColor = role(MaterialR.attr.colorTertiaryContainer)
+        primaryColor = role(MaterialR.attr.colorPrimary)
+        colorsResolved = true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        colorsResolved = false
+    }
+
+    private fun drawBox(canvas: Canvas, left: Float, top: Float, size: Float) {
+        rect.set(left, top, left + size, top + size)
+        val r = size * 0.12f
+        canvas.drawRoundRect(rect, r, r, boxPaint)
+        canvas.drawRoundRect(rect, r, r, boxStroke)
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w == 0f || h == 0f) return
+        ensureColors()
         val cx = w / 2f
         val groundY = h * 0.88f
-
-        val bodyColor = androidx.core.content.ContextCompat.getColor(context, R.color.character_body)
-        val bodyPaint = paint.apply { color = bodyColor; style = Paint.Style.FILL }
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = role(MaterialR.attr.colorOnPrimaryContainer)
-            style = Paint.Style.STROKE
-            strokeWidth = h * 0.012f
-            strokeCap = Paint.Cap.ROUND
-        }
-        val facePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = role(MaterialR.attr.colorOnPrimaryContainer)
-            style = Paint.Style.FILL
-        }
+        linePaint.strokeWidth = h * 0.012f
+        boxStroke.strokeWidth = h * 0.008f
 
         // Cushion (light mood only): the character sits and meditates.
         if (mood == CharacterMood.LIGHT) {
-            paint.color = role(MaterialR.attr.colorTertiaryContainer)
-            paint.style = Paint.Style.FILL
-            canvas.drawOval(RectF(cx - w * 0.20f, groundY - h * 0.05f, cx + w * 0.20f, groundY + h * 0.05f), paint)
+            auxPaint.color = cushionColor
+            rect.set(cx - w * 0.20f, groundY - h * 0.05f, cx + w * 0.20f, groundY + h * 0.05f)
+            canvas.drawOval(rect, auxPaint)
         }
 
         // Body: a big calm circle; heavy squashes it a little wider.
         val bodyR = h * 0.26f
         val bodyCy = groundY - bodyR - h * 0.02f
         if (mood == CharacterMood.HEAVY) {
-            canvas.drawOval(
-                RectF(cx - bodyR * 1.15f, bodyCy - bodyR * 0.9f, cx + bodyR * 1.15f, bodyCy + bodyR * 0.9f),
-                bodyPaint,
-            )
+            rect.set(cx - bodyR * 1.15f, bodyCy - bodyR * 0.9f, cx + bodyR * 1.15f, bodyCy + bodyR * 0.9f)
+            canvas.drawOval(rect, bodyPaint)
         } else {
             canvas.drawCircle(cx, bodyCy, bodyR, bodyPaint)
         }
@@ -103,8 +138,10 @@ class CharacterView(context: Context) : View(context) {
         val lookShift = lookPhase * headR * 0.30f
         if (mood == CharacterMood.LIGHT) {
             val r = headR * 0.22f
-            canvas.drawArc(RectF(cx - eyeDx - r + lookShift, eyeY - r, cx - eyeDx + r + lookShift, eyeY + r), 20f, 140f, false, linePaint)
-            canvas.drawArc(RectF(cx + eyeDx - r + lookShift, eyeY - r, cx + eyeDx + r + lookShift, eyeY + r), 20f, 140f, false, linePaint)
+            rect.set(cx - eyeDx - r + lookShift, eyeY - r, cx - eyeDx + r + lookShift, eyeY + r)
+            canvas.drawArc(rect, 20f, 140f, false, linePaint)
+            rect.set(cx + eyeDx - r + lookShift, eyeY - r, cx + eyeDx + r + lookShift, eyeY + r)
+            canvas.drawArc(rect, 20f, 140f, false, linePaint)
         } else {
             val r = headR * 0.10f
             canvas.drawCircle(cx - eyeDx + lookShift, eyeY, r, facePaint)
@@ -114,33 +151,18 @@ class CharacterView(context: Context) : View(context) {
         canvas.drawLine(cx - headR * 0.25f, headCy + headR * 0.38f, cx + headR * 0.25f, headCy + headR * 0.38f, linePaint)
 
         // Luggage beside the body: its amount IS the state.
-        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = role(MaterialR.attr.colorSecondaryContainer)
-            style = Paint.Style.FILL
-        }
-        val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = role(MaterialR.attr.colorOnSecondaryContainer)
-            style = Paint.Style.STROKE
-            strokeWidth = h * 0.008f
-        }
-        fun box(left: Float, top: Float, size: Float) {
-            val rect = RectF(left, top, left + size, top + size)
-            canvas.drawRoundRect(rect, size * 0.12f, size * 0.12f, boxPaint)
-            canvas.drawRoundRect(rect, size * 0.12f, size * 0.12f, boxStroke)
-        }
         val boxSize = h * 0.16f
         val luggageX = cx + bodyR + w * 0.04f
         when (mood) {
             CharacterMood.HEAVY -> {
-                box(luggageX, groundY - boxSize, boxSize)
-                box(luggageX, groundY - boxSize * 2f, boxSize)
-                box(luggageX + boxSize * 0.2f, groundY - boxSize * 3f, boxSize)
+                drawBox(canvas, luggageX, groundY - boxSize, boxSize)
+                drawBox(canvas, luggageX, groundY - boxSize * 2f, boxSize)
+                drawBox(canvas, luggageX + boxSize * 0.2f, groundY - boxSize * 3f, boxSize)
                 // Sweat drop: this much luggage is an effort.
-                paint.color = role(MaterialR.attr.colorPrimary)
-                paint.style = Paint.Style.FILL
-                canvas.drawCircle(cx + headR * 1.25f, headCy - headR * 0.4f, headR * 0.16f, paint)
+                auxPaint.color = primaryColor
+                canvas.drawCircle(cx + headR * 1.25f, headCy - headR * 0.4f, headR * 0.16f, auxPaint)
             }
-            CharacterMood.NORMAL -> box(luggageX, groundY - boxSize, boxSize)
+            CharacterMood.NORMAL -> drawBox(canvas, luggageX, groundY - boxSize, boxSize)
             CharacterMood.LIGHT -> Unit
         }
     }

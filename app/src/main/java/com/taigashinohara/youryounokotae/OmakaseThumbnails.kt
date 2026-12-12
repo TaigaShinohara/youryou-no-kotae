@@ -17,7 +17,9 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.R as MaterialR
 import com.google.android.material.color.MaterialColors
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * On-device thumbnails for the omakase sheet's content list (v0.7).
@@ -36,12 +38,18 @@ import java.util.concurrent.Executors
  */
 class ThumbnailLoader(private val resolver: ContentResolver) {
 
-    private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_KB) {
+    private val cache = object : LruCache<String, Bitmap>(computeCacheKb()) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.byteCount / 1024).coerceAtLeast(1)
     }
+    /** URIs whose thumbnail decode already failed (e.g., APKs, docs). */
+    private val failedUris = ConcurrentHashMap.newKeySet<String>()
+    /** Coalesces concurrent requests for the same URI while scrolling. */
+    private val inFlight = HashMap<String, MutableList<(Bitmap?) -> Unit>>()
     private val executor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var isShutdown = false
 
     /**
      * Delivers the thumbnail for [uriString] to [onReady] on the main
@@ -50,19 +58,67 @@ class ThumbnailLoader(private val resolver: ContentResolver) {
      */
     fun load(uriString: String, sizePx: Int, onReady: (Bitmap?) -> Unit) {
         cache.get(uriString)?.let { onReady(it); return }
-        executor.execute {
-            val bmp = try {
-                resolver.loadThumbnail(Uri.parse(uriString), Size(sizePx, sizePx), null)
-            } catch (e: Exception) {
-                null
+        if (failedUris.contains(uriString)) {
+            onReady(null)
+            return
+        }
+        if (isShutdown) return
+        val shouldDispatch = synchronized(inFlight) {
+            val waiters = inFlight[uriString]
+            if (waiters != null) {
+                waiters.add(onReady)
+                false
+            } else {
+                inFlight[uriString] = mutableListOf(onReady)
+                true
             }
-            if (bmp != null) cache.put(uriString, bmp)
-            mainHandler.post { onReady(bmp) }
+        }
+        if (!shouldDispatch) return
+        try {
+            executor.execute {
+                val bmp = try {
+                    resolver.loadThumbnail(Uri.parse(uriString), Size(sizePx, sizePx), null)
+                } catch (e: Exception) {
+                    null
+                }
+                if (bmp != null) {
+                    cache.put(uriString, bmp)
+                } else {
+                    if (failedUris.size >= MAX_FAILED_CACHE) failedUris.clear()
+                    failedUris.add(uriString)
+                }
+                val callbacks = synchronized(inFlight) { inFlight.remove(uriString) }
+                if (!isShutdown && !callbacks.isNullOrEmpty()) {
+                    mainHandler.post {
+                        if (!isShutdown) {
+                            for (cb in callbacks) cb(bmp)
+                        }
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            synchronized(inFlight) { inFlight.remove(uriString) }
         }
     }
 
+    /** Stops background thumbnail decoding and releases cached bitmaps. */
+    fun shutdown() {
+        isShutdown = true
+        synchronized(inFlight) { inFlight.clear() }
+        executor.shutdownNow()
+        cache.evictAll()
+        failedUris.clear()
+    }
+
     companion object {
+        private const val MIN_CACHE_KB = 2 * 1024
         private const val MAX_CACHE_KB = 16 * 1024
+        private const val MAX_FAILED_CACHE = 4096
+
+        private fun computeCacheKb(): Int {
+            val maxHeapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
+            return (maxHeapKb / 16).coerceIn(MIN_CACHE_KB, MAX_CACHE_KB)
+        }
     }
 }
 
@@ -98,6 +154,10 @@ class OmakaseAdapter(
         val size: TextView = view.findViewById(ID_SIZE)
     }
 
+    private val iconTint: Int =
+        MaterialColors.getColor(context, MaterialR.attr.colorOnSurfaceVariant, 0)
+    private val thumbPx: Int = dp(THUMB_DP)
+
     private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowHolder {
@@ -114,7 +174,7 @@ class OmakaseAdapter(
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = null
         }
-        row.addView(thumb, LinearLayout.LayoutParams(dp(THUMB_DP), dp(THUMB_DP)))
+        row.addView(thumb, LinearLayout.LayoutParams(thumbPx, thumbPx))
         val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
@@ -149,10 +209,8 @@ class OmakaseAdapter(
         val thumb = holder.thumb
         thumb.tag = row.uriString
         thumb.setImageResource(kindIconRes(row.category))
-        thumb.setColorFilter(
-            MaterialColors.getColor(context, MaterialR.attr.colorOnSurfaceVariant, 0)
-        )
-        loader.load(row.uriString, dp(THUMB_DP * 2)) { bmp ->
+        thumb.setColorFilter(iconTint)
+        loader.load(row.uriString, thumbPx) { bmp ->
             if (bmp != null && thumb.tag == row.uriString) {
                 thumb.clearColorFilter()
                 thumb.setImageBitmap(bmp)
