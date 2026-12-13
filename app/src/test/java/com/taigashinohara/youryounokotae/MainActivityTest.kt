@@ -799,6 +799,7 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w1080dp-h2400dp")
     fun wideScanFindsNonMediaFilesOnlyWithTheGrant() {
         // v0.13 end to end: the provider serves ONLY the Files
         // collection (documents, an archive, an unknown big file,
@@ -1476,6 +1477,7 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w1080dp-h2400dp")
     fun freedScreenShowsTrashExpiryCountdownAndSortsSoonestFirst() {
         Robolectric.buildContentProvider(FakeExpiringTrashProvider::class.java).create("media")
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -1491,6 +1493,7 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w1080dp-h2400dp")
     fun duplicateGroupBulkSelectTogglesOnlyCopies() {
         grantMediaPermissions()
         Robolectric.buildContentProvider(FakeDupMediaProvider::class.java).create("media")
@@ -1518,6 +1521,7 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w1080dp-h2400dp")
     fun screenRecordingAndMessengerMediaAreStageBAndFilterableByFolder() {
         grantMediaPermissions()
         Robolectric.buildContentProvider(FakePhase2Provider::class.java).create("media")
@@ -1828,6 +1832,8 @@ class FakeFilesProvider : ContentProvider() {
             values["relative_path"] = path
             values["mime_type"] = mime
             values["duration"] = 0L
+            values["is_favorite"] = 0
+            values["date_expires"] = 0L
             cursor.addRow(columns.map { values[it] ?: "" }.toTypedArray())
         }
         row(11L, "report.pdf", 30_000_000L, "Documents/", "application/pdf")

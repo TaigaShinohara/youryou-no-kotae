@@ -181,7 +181,7 @@ class Phase1EnhancementTest {
             listOf(copyA, unverified1, orig, unverified2),
             DetailSort.SIZE_DESC,
         )
-        assertEquals("big.jpg 10000000", bySize[0].key)
-        assertEquals("photo.jpg 4000000", bySize[1].key)
+        assertEquals("big.jpg\u001f10000000", bySize[0].key)
+        assertEquals("photo.jpg\u001f4000000", bySize[1].key)
     }
 }
