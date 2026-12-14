@@ -135,7 +135,8 @@ fun kindIconRes(category: CandidateCategory): Int = when (category) {
     CandidateCategory.DUPLICATE -> R.drawable.ic_kind_duplicate
     CandidateCategory.DOCUMENT -> R.drawable.ic_kind_document
     CandidateCategory.ARCHIVE -> R.drawable.ic_kind_archive
-    CandidateCategory.OTHER_FILE -> R.drawable.ic_kind_file
+    CandidateCategory.OTHER_FILE,
+    CandidateCategory.LEFTOVER -> R.drawable.ic_kind_file
 }
 
 /**

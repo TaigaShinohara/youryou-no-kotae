@@ -42,6 +42,7 @@ object CategoryColors {
         CandidateCategory.OTHER_FILE -> R.color.cat_other_file
         CandidateCategory.SCREEN_RECORDING -> R.color.cat_screen_recording
         CandidateCategory.MESSENGER_MEDIA -> R.color.cat_messenger_media
+        CandidateCategory.LEFTOVER -> R.color.cat_leftover
     }
 
     /** Ink color resource for text drawn on [fillRes]'s color. */
@@ -57,5 +58,6 @@ object CategoryColors {
         CandidateCategory.OTHER_FILE -> R.color.cat_on_other_file
         CandidateCategory.SCREEN_RECORDING -> R.color.cat_on_screen_recording
         CandidateCategory.MESSENGER_MEDIA -> R.color.cat_on_messenger_media
+        CandidateCategory.LEFTOVER -> R.color.cat_on_leftover
     }
 }

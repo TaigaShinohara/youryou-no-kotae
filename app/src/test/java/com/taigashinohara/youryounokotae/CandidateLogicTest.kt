@@ -122,6 +122,17 @@ class CandidateLogicTest {
     }
 
     @Test
+    fun leftoverIsStageBAndNeverOmakase() {
+        // v0.20 (gap M1): a leftover is a guess about someone
+        // else's filing — one by one on Detail, never swept by
+        // omakase, whatever its backup state claims.
+        val left = cand("cache.dat", 1, BackupStatus.CONFIRMED, CandidateCategory.LEFTOVER)
+        assertEquals(Tier.B, left.tier)
+        assertFalse(left.isOmakaseSafe)
+        assertTrue(CandidateLogic.omakaseTargets(listOf(left), emptySet()).isEmpty())
+    }
+
+    @Test
     fun backupNoneForcesStageBWhateverTheKind() {
         // The hard override: positively no backup means one-by-one,
         // even for kinds that are normally stage A.

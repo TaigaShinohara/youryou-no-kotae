@@ -77,6 +77,8 @@
     <color name="cat_on_screen_recording">#FFFFFF</color>
     <color name="cat_messenger_media">#8D4E00</color>
     <color name="cat_on_messenger_media">#FFFFFF</color>
+    <color name="cat_leftover">#6A6A00</color>
+    <color name="cat_on_leftover">#FFFFFF</color>
 
     <!--
       The companion's body color (v0.15): the seed scheme's

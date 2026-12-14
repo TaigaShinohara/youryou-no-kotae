@@ -283,11 +283,14 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
     fun loadCandidates(
         wideAccess: Boolean = false,
         onProgress: ((ScanProgress) -> Unit)? = null,
-    ): List<Candidate> = loadCandidateLoad(wideAccess, onProgress).candidates
+        installedPackages: Set<String> = emptySet(),
+    ): List<Candidate> =
+        loadCandidateLoad(wideAccess, onProgress, installedPackages).candidates
 
     fun loadCandidateLoad(
         wideAccess: Boolean = false,
         onProgress: ((ScanProgress) -> Unit)? = null,
+        installedPackages: Set<String> = emptySet(),
     ): CandidateLoad {
         val failedRanges = mutableListOf<String>()
         var attemptedRanges = 0
@@ -447,6 +450,26 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                         category = CandidateCategory.MESSENGER_MEDIA
                         reason = "SNS・メッセージアプリから保存されたファイルです"
                     }
+                    // Leftover-folder contents (v0.20, gap M1): a
+                    // file — media or not — inside a top-level
+                    // folder named like a package whose app is no
+                    // longer installed. The leftover-ness is the
+                    // reason it is here, so this claim comes before
+                    // the wide size/age rules (a small recent file
+                    // in a dead app's folder is still a leftover);
+                    // LeftoverLogic holds the exclusions, and the
+                    // claim needs the wide grant like every wide
+                    // kind. Media files can be leftovers too — the
+                    // media rules above had their chance first, so
+                    // a screenshot in a live folder keeps its own
+                    // category, and only unclaimed rows land here.
+                    allowWide &&
+                        LeftoverLogic.leftoverFolderOf(item.path, installedPackages) != null -> {
+                        category = CandidateCategory.LEFTOVER
+                        reason = LeftoverLogic.reasonFor(
+                            LeftoverLogic.leftoverFolderOf(item.path, installedPackages)!!,
+                        )
+                    }
                     // The wide scan (v0.13): a non-media file none of
                     // the media rules claimed. WideScanLogic decides —
                     // excluded ranges (Android/ and friends), media and
@@ -484,8 +507,14 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             }
         }
 
-        classifyList(images, isImageCollection = true, isDownloadCollection = false, allowWide = false)
-        classifyList(videos, isImageCollection = false, isDownloadCollection = false, allowWide = false)
+        // allowWide reaches the media collections too (v0.20): the
+        // wide branch itself still refuses media rows (its isMedia
+        // guard), so all this enables there is the leftover claim —
+        // a photo sitting in a dead app's folder can be nominated
+        // as a leftover, while the media rules above keep first
+        // claim on anything they cover.
+        classifyList(images, isImageCollection = true, isDownloadCollection = false, allowWide = wideAccess)
+        classifyList(videos, isImageCollection = false, isDownloadCollection = false, allowWide = wideAccess)
         classifyList(downloads, isImageCollection = false, isDownloadCollection = true, allowWide = wideAccess)
         classifyList(wideNew, isImageCollection = false, isDownloadCollection = false, allowWide = wideAccess)
 

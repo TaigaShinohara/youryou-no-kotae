@@ -31,6 +31,13 @@ enum class CandidateCategory(val label: String, val hasBackupConcept: Boolean) {
     DOCUMENT("書類", false),
     ARCHIVE("圧縮ファイル", false),
     OTHER_FILE("その他のファイル", false),
+    // Leftover-folder contents (v0.20, Mix Cleaner gap M1): files
+    // inside a top-level folder named like a package whose app is
+    // no longer installed (LeftoverLogic). Wide-scan only, and —
+    // like every wide kind — not in the stage-A list in
+    // [Candidate.tier], so stage B: a guess about someone else's
+    // filing is decided one by one, never by omakase.
+    LEFTOVER("残りフォルダ", false),
 }
 
 /**
