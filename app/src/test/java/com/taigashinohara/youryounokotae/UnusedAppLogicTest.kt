@@ -27,6 +27,39 @@ class UnusedAppLogicTest {
     )
 
     @Test
+    fun allAppsShowsEverythingButOwnSortedBySize() {
+        // v0.20 (gaps M2/M4): the all-apps list is a SHOWING list,
+        // not a nomination — recently used and system apps are in
+        // (they occupy real space), only this app itself is out,
+        // and the order is size, biggest first.
+        val raw = listOf(
+            app("com.example.small", size = 10_000_000L, lastUsedMs = daysAgo(1)),
+            app("com.example.big", size = 900_000_000L, lastUsedMs = daysAgo(300)),
+            app("com.android.systemui", size = 500_000_000L, lastUsedMs = daysAgo(2), isSystem = true),
+            app("com.taigashinohara.youryounokotae", size = 50_000_000L, lastUsedMs = daysAgo(0)),
+        )
+        val all = UnusedAppLogic.allApps(raw, "com.taigashinohara.youryounokotae")
+        assertEquals(
+            listOf("com.example.big", "com.android.systemui", "com.example.small"),
+            all.map { it.packageName },
+        )
+    }
+
+    @Test
+    fun allAppsGateIsTheSameOptIn() {
+        // Without usage access the all-apps list is empty too:
+        // one gate for everything this app shows about apps.
+        val raw = listOf(app("com.example.big", lastUsedMs = daysAgo(300)))
+        assertTrue(
+            UnusedAppLogic.visibleAllApps(false, raw, "com.taigashinohara.youryounokotae").isEmpty(),
+        )
+        assertEquals(
+            1,
+            UnusedAppLogic.visibleAllApps(true, raw, "com.taigashinohara.youryounokotae").size,
+        )
+    }
+
+    @Test
     fun thresholdIsNinetyDays() {
         assertFalse(UnusedAppLogic.isUnused(daysAgo(89), now))
         assertTrue(UnusedAppLogic.isUnused(daysAgo(90), now))

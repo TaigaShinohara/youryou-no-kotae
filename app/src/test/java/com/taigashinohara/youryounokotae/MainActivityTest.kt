@@ -849,6 +849,74 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w1080dp-h2400dp")
+    fun wideScanFindsLeftoverFolderContents() {
+        // v0.20 (gap M1) end to end: the provider serves three
+        // small recent files the wide size/age rules cannot
+        // claim — one inside a folder named like an uninstalled
+        // app's package, one inside a still-installed app's
+        // folder, one in Download/. Only the first may land, as
+        // a stage-B leftover with the honest possibility wording.
+        grantMediaPermissions()
+        Robolectric.buildContentProvider(FakeLeftoverFilesProvider::class.java).create("media")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = activity.findViewById<View>(android.R.id.content)
+
+        activity.wideAccessForTest = true
+        activity.installedPackagesForTest = setOf(
+            "com.example.alive",
+            "com.taigashinohara.youryounokotae",
+        )
+        findById(root, MainActivity.ID_SCAN_BUTTON)!!.performClick()
+        waitFor("wide scan with a leftover to land on Detail") {
+            allText(root).any { it.contains("残りフォルダ") }
+        }
+        val texts = allText(root)
+        assertFalse(texts.any { it.contains("alive.dat") })
+        assertFalse(texts.any { it.contains("stray.bin") })
+
+        val categoryRow = findByContentDescription(root, "残りフォルダ")
+        assertNotNull(categoryRow)
+        categoryRow!!.performClick()
+        layoutRoot(root)
+        val cardTexts = allText(root)
+        assertTrue(cardTexts.any { it.contains("cache.dat") })
+        assertTrue(cardTexts.any { it.contains("com.example.gone") })
+        assertTrue(cardTexts.any { it.contains("かもしれません") })
+        assertTrue(cardTexts.any { it == "B・1件ずつ確認" })
+    }
+
+    @Test
+    fun allAppsCardForSystemAppOffersInfoOnlyAndNoInventedLastUse() {
+        // v0.20 (gaps M2/M4): a system app cannot be uninstalled,
+        // so its card does not offer the button; and an unknown
+        // last-used time is shown as nothing, never dressed up
+        // as a period or as "recently used".
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val now = System.currentTimeMillis()
+        val app = UnusedApp(
+            packageName = "com.android.systemui",
+            label = "システムUI例",
+            sizeBytes = 500_000_000L,
+            lastUsedMs = 0L,
+            isSystem = true,
+        )
+        val card = activity.buildAppCard(app, now)
+        card.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        card.layout(0, 0, card.measuredWidth, card.measuredHeight)
+        val texts = allText(card)
+        assertTrue(texts.any { it.contains("システムUI例") })
+        assertTrue(texts.any { it.contains("500 MB") })
+        assertTrue(texts.any { it == "アプリ情報" })
+        assertFalse(texts.any { it == "アンインストール" })
+        assertFalse(texts.any { it.contains("使っていません") })
+        assertFalse(texts.any { it.contains("最近使われました") })
+    }
+
+    @Test
     fun nowShowsWideGrantPathUntilGranted() {
         // v0.13: while all-files access is missing, Now carries
         // the path — one honest line about what is not visible
@@ -1858,6 +1926,63 @@ class FakeFilesProvider : ContentProvider() {
         uri: Uri, selection: String?, selectionArgs: Array<out String>?,
     ): Int = 0
 
+    override fun update(
+        uri: Uri, values: ContentValues?, selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+}
+
+/**
+ * A stand-in that serves ONLY the MediaStore Files collection
+ * with three small, recent files no wide size/age rule can
+ * claim (v0.20, gap M1): one inside a folder named like an
+ * uninstalled app's package, one inside a still-installed
+ * app's folder, and one in Download/. Only the first may
+ * become a candidate, and only as a leftover.
+ */
+class FakeLeftoverFilesProvider : ContentProvider() {
+
+    override fun onCreate(): Boolean = true
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, selection: String?,
+        selectionArgs: Array<out String>?, sortOrder: String?,
+    ): Cursor {
+        val columns = projection?.map { it }?.toTypedArray()
+            ?: arrayOf("_id", "_display_name", "_size", "date_added", "relative_path", "mime_type")
+        val cursor = MatrixCursor(columns)
+        if (!uri.toString().contains("/external/file")) return cursor
+        val nowSec = System.currentTimeMillis() / 1000
+        fun row(
+            id: Long, name: String, size: Long, path: String, mime: String,
+        ) {
+            val values = HashMap<String, Any>()
+            values["_id"] = id
+            values["_display_name"] = name
+            values["_size"] = size
+            values["date_added"] = nowSec - 1000
+            values["date_modified"] = nowSec - 1000
+            values["relative_path"] = path
+            values["mime_type"] = mime
+            values["duration"] = 0L
+            values["is_favorite"] = 0
+            values["date_expires"] = 0L
+            cursor.addRow(columns.map { values[it] ?: "" }.toTypedArray())
+        }
+        row(21L, "cache.dat", 3_000_000L, "com.example.gone/", "")
+        row(22L, "alive.dat", 3_000_000L, "com.example.alive/", "")
+        row(23L, "stray.bin", 3_000_000L, "Download/", "")
+        return cursor
+    }
+
+    override fun query(
+        uri: Uri, projection: Array<out String>?, queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?,
+    ): Cursor = query(uri, projection, null, null, null)
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(
         uri: Uri, values: ContentValues?, selection: String?,
         selectionArgs: Array<out String>?,

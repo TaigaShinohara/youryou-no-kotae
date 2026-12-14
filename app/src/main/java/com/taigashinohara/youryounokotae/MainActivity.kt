@@ -301,6 +301,7 @@ class MainActivity : AppCompatActivity() {
         const val ID_CLEAR_SELECTION_BUTTON = 1038
         const val ID_RESTORE_URGENT_BUTTON = 1039
         const val ID_STAGE_SUMMARY = 1040
+        const val ID_ALL_APPS_ROW = 1041
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -340,7 +341,17 @@ class MainActivity : AppCompatActivity() {
      *  without usage access this is always empty and Detail shows
      *  the not-visible line instead. */
     private var unusedApps: List<UnusedApp> = emptyList()
+    /** Every installed app, biggest first (v0.20, gaps M2/M4):
+     *  populated through the same opt-in gate as [unusedApps] —
+     *  without usage access it is always empty and Detail shows
+     *  no all-apps row at all. */
+    private var allApps: List<UnusedApp> = emptyList()
     private var unusedLoaded = false
+    /** Test seam for the installed-package set the leftover scan
+     *  judges against (v0.20): Robolectric's package manager does
+     *  not model a realistic installed set, so tests inject one.
+     *  Always null in production. */
+    internal var installedPackagesForTest: Set<String>? = null
     /** Test seam for the all-files grant (v0.13): Robolectric
      *  cannot grant MANAGE_EXTERNAL_STORAGE, so tests set this to
      *  drive [hasWideAccess]. Always null in production. */
@@ -841,9 +852,10 @@ class MainActivity : AppCompatActivity() {
         // a phantom empty list — and the user hears about it.
         // A partial reload is used (what was read is real) and
         // also announced.
+        val wideNow = hasWideAccess()
         val load = try {
             MediaStoreRepository(contentResolver)
-                .loadCandidateLoad(hasWideAccess())
+                .loadCandidateLoad(wideNow, null, installedPackagesNow(wideNow))
         } catch (e: Exception) {
             showErrorSnack(ErrorKind.RELOAD_FAILED)
             return
@@ -890,6 +902,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Every installed app for Detail's all-apps frame (v0.20),
+     * read on a background thread through the same opt-in gate:
+     * without usage access the raw list is not even read, and
+     * [UnusedAppLogic.visibleAllApps] would return empty
+     * regardless.
+     */
+    private fun loadAllApps(): List<UnusedApp> {
+        val repo = UnusedAppRepository(this)
+        if (!repo.hasAccess()) return emptyList()
+        return try {
+            UnusedAppLogic.visibleAllApps(true, repo.loadRaw(), packageName)
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** The installed-package set the leftover scan judges
+     *  against (v0.20): only read when the wide scan is on — the
+     *  leftover claim does not exist without the grant — and the
+     *  test seam wins when set. Fails soft to the empty set,
+     *  which claims no leftovers. */
+    private fun installedPackagesNow(wide: Boolean): Set<String> {
+        installedPackagesForTest?.let { return it }
+        if (!wide) return emptySet()
+        return try {
+            UnusedAppRepository(this).installedPackageNames()
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Returning from the all-files settings with the grant
@@ -914,9 +958,11 @@ class MainActivity : AppCompatActivity() {
             unusedLoaded = true
             Thread {
                 val loaded = loadUnusedApps()
+                val loadedAll = loadAllApps()
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     unusedApps = loaded
+                    allApps = loadedAll
                     if (::navBar.isInitialized &&
                         navBar.selectedItemId == ID_NAV_DETAIL && !scanning
                     ) {
@@ -956,19 +1002,27 @@ class MainActivity : AppCompatActivity() {
             // load that threw is a null here — never an empty list
             // wearing a successful scan's face.
             val load = try {
-                MediaStoreRepository(contentResolver).loadCandidateLoad(wide) { progress ->
-                    // The scan's real progress (v0.16), posted to
-                    // the UI thread. The callback never touches the
-                    // collection itself — the scan's speed is the
-                    // scan's own, exactly as before.
-                    runOnUiThread {
-                        if (scanning && generation == scanGeneration) updateScanProgress(progress)
-                    }
-                }
+                MediaStoreRepository(contentResolver).loadCandidateLoad(
+                    wide,
+                    { progress ->
+                        // The scan's real progress (v0.16), posted to
+                        // the UI thread. The callback never touches the
+                        // collection itself — the scan's speed is the
+                        // scan's own, exactly as before.
+                        runOnUiThread {
+                            if (scanning && generation == scanGeneration) {
+                                updateScanProgress(progress)
+                            }
+                        }
+                    },
+                    installedPackagesNow(wide),
+                )
             } catch (e: Exception) { null }
             // Sleeping apps ride along on the scan's thread (v0.12);
-            // without usage access this is the empty list.
+            // without usage access this is the empty list. The
+            // all-apps list (v0.20) rides the same thread and gate.
             val loadedUnused = loadUnusedApps()
+            val loadedAll = loadAllApps()
             runOnUiThread {
                 // M7: a scan the user cancelled lands here too; its result
                 // is dropped and the screen it left stays as it was.
@@ -991,6 +1045,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 allCandidates = applyEscaped(load.candidates)
                 unusedApps = loadedUnused
+                allApps = loadedAll
                 unusedLoaded = true
                 dropOriginalSelections()
                 hasScanned = true
@@ -2036,6 +2091,15 @@ class MainActivity : AppCompatActivity() {
         // canonical honesty note, unchanged) plus the grant path;
         // granted, the apps themselves, or that there are none.
         col.addView(unusedAppsSection(maxCategoryBytes))
+        // The all-apps frame (v0.20, gaps M2/M4): every installed
+        // app by size, under the sleeping-apps frame. It exists
+        // only under the same usage-access grant — without the
+        // grant the sleeping frame above already carries the
+        // not-visible line and the grant path, and a second
+        // locked frame would say nothing new.
+        if (UnusedAppRepository(this).hasAccess() && allApps.isNotEmpty()) {
+            col.addView(allAppsSection(maxCategoryBytes))
+        }
         // Rescan path (v0.10): the same scan as Now's hero button,
         // reachable from here so re-checking after tidying up in
         // another app never means going back to Now first. It is a
@@ -2153,6 +2217,72 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
+    /**
+     * The all-apps frame's row (v0.20): same category-row language
+     * as the sleeping-apps row — title, count and total, relative
+     * bar, chevron — into the all-apps list. Shown only when the
+     * usage-access grant is in hand and the list is non-empty
+     * (showDetail gates both).
+     */
+    private fun allAppsSection(maxCategoryBytes: Long): View {
+        val total = allApps.sumOf { it.sizeBytes }
+        val row = LinearLayout(this).apply {
+            id = ID_ALL_APPS_ROW
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(dp(4), dp(12), dp(4), dp(12))
+            val tv = TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+            setBackgroundResource(tv.resourceId)
+            contentDescription = "すべてのアプリ　${allApps.size}件　${CandidateLogic.formatSize(total)}"
+            setOnClickListener { showAllApps() }
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(styledText("すべてのアプリ", R.style.TextAppearance_Youryou_TitleMedium))
+        texts.addView(
+            styledText(
+                "${allApps.size}件　${CandidateLogic.formatSize(total)}",
+                R.style.TextAppearance_Youryou_BodyMediumVariant,
+            )
+        )
+        val bar = ProportionBarView(this).apply {
+            fraction = StorageLogic.shareOf(total, maxOf(maxCategoryBytes, total))
+        }
+        texts.addView(bar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(6)
+        ).apply { setMargins(0, dp(6), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(styledText("›", R.style.TextAppearance_Youryou_TitleLarge).apply {
+            setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
+        })
+        return row
+    }
+
+    /** The all-apps list (v0.20): every installed app, biggest
+     *  first — the "where did the space go" view. Same card and
+     *  same ways out as the sleeping list; a system app's card
+     *  offers app info only, because Android does not uninstall
+     *  system apps and this list does not pretend otherwise. */
+    private fun showAllApps() {
+        val rootLayout = listScreenRoot()
+        val back = textButton("← 詳細").apply {
+            setOnClickListener { showDetail() }
+        }
+        rootLayout.addView(back, wrapWrap())
+        rootLayout.addView(titleText("すべてのアプリ"))
+        rootLayout.addView(bodyText("容量の大きい順です。アプリは、このアプリからは消しません。ボタンの先は Android の画面です"))
+        val now = System.currentTimeMillis()
+        val adapter = RecycledViewAdapter(allApps) { app ->
+            buildAppCard(app, now)
+        }
+        rootLayout.addView(
+            recycledList(adapter),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        setContentFull(rootLayout)
+    }
+
     /** The sleeping-apps list: one card per app — icon, name, size
      *  and how long it has slept — leading out to the OS. The two
      *  actions open Android's own screens (uninstall asks its own
@@ -2172,7 +2302,7 @@ class MainActivity : AppCompatActivity() {
         // that did crash, so it gets the same treatment.
         val now = System.currentTimeMillis()
         val adapter = RecycledViewAdapter(unusedApps) { app ->
-            buildUnusedAppCard(app, now)
+            buildAppCard(app, now)
         }
         rootLayout.addView(
             recycledList(adapter),
@@ -2202,7 +2332,19 @@ class MainActivity : AppCompatActivity() {
      * the v0.12 card's roughly 230dp. Public, like the sheet
      * builders, so the JVM tests can lay it out and measure it.
      */
-    fun buildUnusedAppCard(app: UnusedApp, nowMs: Long): View {
+    fun buildUnusedAppCard(app: UnusedApp, nowMs: Long): View = buildAppCard(app, nowMs)
+
+    /**
+     * One app card, shared by the sleeping list and the all-apps
+     * list (v0.20). For a sleeping app the card is exactly what
+     * [buildUnusedAppCard] has always built; the all-apps list
+     * adds two honest variations: the last-used line appears
+     * only when a time is actually known (an all-apps row can
+     * carry an unknown one), and a system app gets the app-info
+     * way out only — Android does not uninstall system apps, so
+     * that button is not offered to it.
+     */
+    fun buildAppCard(app: UnusedApp, nowMs: Long): View {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2237,7 +2379,11 @@ class MainActivity : AppCompatActivity() {
         )
         val meta = mutableListOf<String>()
         if (app.sizeBytes > 0) meta += CandidateLogic.formatSize(app.sizeBytes)
-        meta += UnusedAppLogic.lastUsedText(app.lastUsedMs, nowMs)
+        // The last-used line only when a time is known (v0.20):
+        // a sleeping app always has one (an unknown time never
+        // counts as unused), but an all-apps row may not — and an
+        // unknown time is not dressed up as "recently used".
+        if (app.lastUsedMs > 0L) meta += UnusedAppLogic.lastUsedText(app.lastUsedMs, nowMs)
         texts.addView(
             styledText(
                 meta.joinToString("　"),
@@ -2291,9 +2437,14 @@ class MainActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
         ).apply {
             gravity = Gravity.END
-            topMargin = dp(4)
+            // The 4dp gap separates the two actions when both are
+            // shown; a system app's lone info button needs no gap
+            // above it (v0.20).
+            topMargin = if (app.isSystem) 0 else dp(4)
         }
-        actions.addView(uninstall, uninstallParams)
+        if (!app.isSystem) {
+            actions.addView(uninstall, uninstallParams)
+        }
         actions.addView(info, infoParams)
         inner.addView(actions)
 

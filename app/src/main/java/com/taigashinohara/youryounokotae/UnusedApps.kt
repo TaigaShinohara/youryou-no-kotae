@@ -73,6 +73,31 @@ object UnusedAppLogic {
     ): List<UnusedApp> =
         if (!granted) emptyList() else candidates(apps, nowMs, ownPackage)
 
+    /**
+     * Every installed app except this one, biggest first (v0.20,
+     * Mix Cleaner gaps M2/M4: an App Manager / Usage Insights
+     * equivalent). Unlike [candidates] there is no unused filter
+     * and no system-app exclusion: this list's job is to SHOW
+     * where the space went, not to nominate anything. System apps
+     * are shown with their size — they occupy real space — and
+     * the UI offers them the app-info way out only (they cannot
+     * be uninstalled, and pretending otherwise would be a claim
+     * this app cannot keep). Nothing here is a [Candidate]:
+     * no trash, no omakase, only the OS's own screens.
+     */
+    fun allApps(apps: List<UnusedApp>, ownPackage: String): List<UnusedApp> =
+        apps.filter { it.packageName != ownPackage }
+            .sortedWith(
+                compareByDescending<UnusedApp> { it.sizeBytes }.thenBy { it.label }
+            )
+
+    /** The same opt-in gate as [visibleApps], for [allApps]:
+     *  without usage access, nothing about apps is shown. */
+    fun visibleAllApps(
+        granted: Boolean, apps: List<UnusedApp>, ownPackage: String,
+    ): List<UnusedApp> =
+        if (!granted) emptyList() else allApps(apps, ownPackage)
+
     /** How long since the last use, in the card's plain words. */
     fun lastUsedText(lastUsedMs: Long, nowMs: Long): String {
         val days = (nowMs - lastUsedMs) / TimeUnit.DAYS.toMillis(1)
@@ -109,6 +134,18 @@ class UnusedAppRepository(private val context: Context) {
         ) == AppOpsManager.MODE_ALLOWED
     } catch (e: Exception) {
         false
+    }
+
+    /** The installed package names only (v0.20): the leftover
+     *  scan's ground truth for "this app is gone" (LeftoverLogic).
+     *  Names only — no sizes, no usage — and read only when the
+     *  caller is running the wide scan. Fails soft to the empty
+     *  set, which simply means no leftover is claimed. */
+    fun installedPackageNames(): Set<String> = try {
+        context.packageManager.getInstalledPackages(0)
+            .mapTo(HashSet()) { it.packageName }
+    } catch (e: Exception) {
+        emptySet()
     }
 
     /** Every installed package with its last use and size,
