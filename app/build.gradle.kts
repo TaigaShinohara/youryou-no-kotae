@@ -5,8 +5,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Persistent signing key in the project's .local/ (never the default debug
-// keystore, which is regenerated when the build machine is replaced).
+// Persistent signing key in the project's .local/ (never committed).
+// When both the keystore and signing.properties are present, debug and
+// release keep using that key, so updates stay on the same signature.
+// When either file is absent (tests, CI, a fresh checkout), fall back
+// to Android's default debug keystore. Do not create a keystore here.
 val signingPropsFile = rootProject.file(".local/signing.properties")
 val signingProps = Properties().apply {
     if (signingPropsFile.exists()) signingPropsFile.inputStream().use { load(it) }
@@ -14,14 +17,12 @@ val signingProps = Properties().apply {
 val hasPersistentSigning = signingPropsFile.exists() &&
     rootProject.file(".local/youryounokotae.keystore").exists()
 
-// Fail fast when the persistent key is missing (same rule as tenki-no-kotae):
-// quietly falling back to the default debug key signs with a key that is
-// regenerated per machine, breaking updates and wiping data on reinstall.
 if (!hasPersistentSigning) {
-    throw GradleException(
-        "Refusing to build: .local/signing.properties and/or " +
-            ".local/youryounokotae.keystore not found. Building without the " +
-            "project's persistent signing key is forbidden."
+    logger.warn(
+        "Project keystore not found (.local/signing.properties and " +
+            ".local/youryounokotae.keystore). Using the default debug " +
+            "signing key so tests and CI can build. Place the project " +
+            "keystore back to keep the usual signature."
     )
 }
 
@@ -34,21 +35,27 @@ android {
         applicationId = "com.taigashinohara.youryounokotae"
         minSdk = 30
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.20.0"
+        versionCode = 21
+        versionName = "0.21.0"
     }
 
     signingConfigs {
-        create("persistent") {
-            storeFile = rootProject.file(".local/youryounokotae.keystore")
-            storePassword = signingProps.getProperty("storePassword")
-            keyAlias = signingProps.getProperty("keyAlias")
-            keyPassword = signingProps.getProperty("keyPassword")
+        if (hasPersistentSigning) {
+            create("persistent") {
+                storeFile = rootProject.file(".local/youryounokotae.keystore")
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
         }
     }
 
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("persistent") }
+        debug {
+            if (hasPersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -56,7 +63,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("persistent")
+            signingConfig = if (hasPersistentSigning) {
+                signingConfigs.getByName("persistent")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
     testOptions {

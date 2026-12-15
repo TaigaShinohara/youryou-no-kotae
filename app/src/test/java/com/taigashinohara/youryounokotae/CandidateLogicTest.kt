@@ -76,7 +76,11 @@ class CandidateLogicTest {
     fun formatSizeUnits() {
         assertEquals("1.5 GB", CandidateLogic.formatSize(1_500_000_000))
         assertEquals("200 MB", CandidateLogic.formatSize(200_000_000))
-        assertEquals("512 B", CandidateLogic.formatSize(512))
+        assertEquals("1 KB", CandidateLogic.formatSize(1_000))
+        assertEquals("0 KB", CandidateLogic.formatSize(0))
+        assertEquals("1 KB 未満", CandidateLogic.formatSize(512))
+        assertFalse(CandidateLogic.formatSize(0).contains(" B"))
+        assertFalse(CandidateLogic.formatSize(512).contains(" B"))
     }
 
     // ---- v0.11: video length for the large preview

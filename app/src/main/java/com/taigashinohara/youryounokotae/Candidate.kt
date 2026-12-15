@@ -576,11 +576,20 @@ object CandidateLogic {
         else String.format("%d:%02d", m, s)
     }
 
-    fun formatSize(bytes: Long): String = when {
-        bytes >= 1_000_000_000L -> String.format("%.1f GB", bytes / 1_000_000_000.0)
-        bytes >= 1_000_000L -> String.format("%.0f MB", bytes / 1_000_000.0)
-        bytes >= 1_000L -> String.format("%.0f KB", bytes / 1_000.0)
-        else -> "$bytes B"
+    /**
+     * A size in KB / MB / GB, the units a non-technical reader already
+     * knows. Zero is "0 KB" (never a bare "0 B"). A few hundred bytes
+     * is "1 KB 未満" — smaller than a kilobyte, said in plain words.
+     */
+    fun formatSize(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe >= 1_000_000_000L -> String.format("%.1f GB", safe / 1_000_000_000.0)
+            safe >= 1_000_000L -> String.format("%.0f MB", safe / 1_000_000.0)
+            safe >= 1_000L -> String.format("%.0f KB", safe / 1_000.0)
+            safe == 0L -> "0 KB"
+            else -> "1 KB 未満"
+        }
     }
 }
 

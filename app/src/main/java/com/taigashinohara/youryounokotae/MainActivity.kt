@@ -302,10 +302,17 @@ class MainActivity : AppCompatActivity() {
         const val ID_RESTORE_URGENT_BUTTON = 1039
         const val ID_STAGE_SUMMARY = 1040
         const val ID_ALL_APPS_ROW = 1041
+        const val ID_INTRO_NEXT = 1042
+        const val ID_PERMISSION_GRANT = 1043
+        const val ID_INTRO_LATER = 1044
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
         private const val PREF_MEDIA_ASKED = "mediaPermissionAsked"
+        /** The calm first-run explanation has been finished (allowed
+         *  or postponed). Until then the app does not ask for the
+         *  photo permission. */
+        private const val PREF_INTRO_DONE = "introDone"
         private const val REQ_TRASH = 2002
         private const val REQ_UNTRASH = 2004
         private const val REQ_OMAKASE = 2005
@@ -329,10 +336,14 @@ class MainActivity : AppCompatActivity() {
     /** A scan was asked for while permission was missing; run it as
      *  soon as the permission lands (v0.10). */
     private var scanAfterPermission = false
-    /** True while the permission gate is the visible content (F1), so
-     *  returning from the OS settings can redraw it. Cleared by
-     *  [setContent] and [setContentFull]. */
-    private var gateShown = false
+    /** Which full-screen explanation is up, so returning from the
+     *  OS settings redraws that screen (and leaves it once the
+     *  permission arrives). Cleared by [setContent] and
+     *  [setContentFull], then set again by the screen that owns it. */
+    private enum class Front { INTRO, NEEDS_PERMISSION, DETAIL_NEEDS_PERMISSION, OTHER }
+    private var front = Front.OTHER
+    /** 0 = what the app does, 1 = why the permission is needed. */
+    private var introPage = 0
     /** Detail category-list ordering (v0.12): session state; the
      *  default is the long-standing safety-first order. */
     private var detailSort = DetailSort.DEFAULT
@@ -428,7 +439,12 @@ class MainActivity : AppCompatActivity() {
         try { DynamicColors.applyToActivityIfAvailable(this) } catch (e: Exception) { /* fallback theme */ }
         super.onCreate(savedInstanceState)
 
-        val root = FrameLayout(this).apply {
+        // A column, not a stack: the bar, the page, and the tabs each
+        // take their own height. A fixed 64dp bar clipped a large
+        // title, and a page drawn underneath the tabs hid the last
+        // button when text grew (font scale 1.3 and up).
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(colorOf(MaterialR.attr.colorSurface))
         }
 
@@ -454,28 +470,32 @@ class MainActivity : AppCompatActivity() {
                     dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(),
                 )
             }
+            minimumHeight = dp(64)
         }
         root.addView(
             toolbar,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)
-            ).apply { gravity = Gravity.TOP }
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
         )
 
         contentBox = FrameLayout(this).apply { id = ID_CONTENT }
         root.addView(
             contentBox,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            ).apply { topMargin = dp(64) }
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+            ),
         )
 
         navBar = com.google.android.material.bottomnavigation.BottomNavigationView(this).apply {
             labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
             isItemActiveIndicatorEnabled = true
-            menu.add(0, ID_NAV_NOW, 0, "いま").setIcon(R.drawable.ic_nav_today)
-            menu.add(0, ID_NAV_DETAIL, 1, "詳細").setIcon(R.drawable.ic_nav_sort)
-            menu.add(0, ID_NAV_FREED, 2, "空いた").setIcon(R.drawable.ic_nav_freed)
+            minimumHeight = dp(80)
+            // Plain names: where you start, the things you might free,
+            // and what is sitting in the trash.
+            menu.add(0, ID_NAV_NOW, 0, getString(R.string.nav_home)).setIcon(R.drawable.ic_nav_today)
+            menu.add(0, ID_NAV_DETAIL, 1, getString(R.string.nav_candidates)).setIcon(R.drawable.ic_nav_sort)
+            menu.add(0, ID_NAV_FREED, 2, getString(R.string.nav_trash)).setIcon(R.drawable.ic_nav_freed)
             selectedItemId = ID_NAV_NOW
             setOnItemSelectedListener { item ->
                 if (!syncingNav) {
@@ -488,10 +508,12 @@ class MainActivity : AppCompatActivity() {
                 true
             }
         }
-        val navParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { gravity = Gravity.BOTTOM }
-        root.addView(navBar, navParams)
+        root.addView(
+            navBar,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
 
         // Edge-to-edge: keep content clear of the status bar / nav bar.
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -502,10 +524,16 @@ class MainActivity : AppCompatActivity() {
         }
         setContentView(root)
 
-        // v0.10: opening the app does not scan. Now is shown as the
-        // front (character + line + figure + the big scan button);
-        // the scan runs when the user presses it.
-        if (hasMediaPermission()) showNow() else showPermissionGate()
+        // v0.10: opening the app does not scan. With permission, Now
+        // is the front (character + line + the big scan button).
+        // Without it, a short explanation comes first (v0.21) — the
+        // permission is asked only after the person has read why,
+        // and they can postpone.
+        when {
+            hasMediaPermission() -> showNow()
+            prefsBoolean(PREF_INTRO_DONE) -> showNeedsPermission()
+            else -> showIntro()
+        }
     }
 
     @Deprecated("startIntentSenderForResult flow")
@@ -607,7 +635,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 scanAfterPermission = false
-                showPermissionGate()
+                showNeedsPermission()
             }
         }
     }
@@ -770,50 +798,123 @@ class MainActivity : AppCompatActivity() {
         )
     } catch (e: Exception) { null }
 
-    private fun showPermissionGate() {
+    /** First launch, before any permission question: what the app
+     *  does, then why the permission is needed, with a way to wait. */
+    private fun showIntro() {
+        navBar.visibility = View.GONE
+        if (introPage == 0) showIntroPurpose() else showIntroPermission()
+    }
+
+    private fun showIntroPurpose() {
         val col = column()
-        // The gate is the Now screen before permission (FLOW_v2): the
-        // character and one line first, then the permission decision.
-        // v0.14 (audit L4): the character's spoken description must
-        // not claim 「何もない。落ち着く」 here — nothing has been
-        // SEEN yet, which is a different state from "seen, and
-        // empty". The picture stays the calm character; the words
-        // tell the truth. The visible line below already did.
-        val gateCharacter =
-            // M2 applies here too: nothing has been seen yet, so the figure
-            // is the neutral face, not the 「すっきり」 one.
-            characterView(CharacterMood.NORMAL, "まだ見ていないよ")
-                .apply {
-                    contentDescription = "いまの状態：まだ許可がありません。候補は見えていません"
-                }
-        col.addView(
-            gateCharacter,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)),
-        )
+        val character = characterView(CharacterMood.NORMAL, getString(R.string.intro_line)).apply {
+            contentDescription = getString(R.string.intro_character)
+        }
+        col.addView(character, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)))
+        col.addView(centeredLine(getString(R.string.intro_line)))
+        col.addView(bodyText(getString(R.string.intro_body)))
+        val next = filledButton(getString(R.string.intro_next), hero = true).apply {
+            id = ID_INTRO_NEXT
+            setOnClickListener {
+                introPage = 1
+                showIntroPermission()
+            }
+        }
+        col.addView(next, matchWrap())
+        setContent(col)
+        front = Front.INTRO
+        navBar.visibility = View.GONE
+    }
+
+    private fun showIntroPermission() {
+        val col = column()
+        val character = characterView(CharacterMood.NORMAL, getString(R.string.intro_permission_line)).apply {
+            contentDescription = getString(R.string.intro_permission_character)
+        }
+        col.addView(character, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)))
+        col.addView(centeredLine(getString(R.string.intro_permission_line)))
+        col.addView(bodyText(getString(R.string.intro_permission_body)))
+        val allow = filledButton(getString(R.string.intro_allow), hero = true).apply {
+            id = ID_PERMISSION_GRANT
+            setOnClickListener {
+                finishIntro()
+                requestMediaPermission()
+            }
+        }
+        col.addView(allow, matchWrap())
+        val later = textButton(getString(R.string.intro_later)).apply {
+            id = ID_INTRO_LATER
+            setOnClickListener {
+                finishIntro()
+                showNeedsPermission()
+            }
+        }
+        col.addView(later, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
+        setContent(col)
+        front = Front.INTRO
+        navBar.visibility = View.GONE
+    }
+
+    private fun finishIntro() {
+        introPage = 0
+        prefsEdit { putBoolean(PREF_INTRO_DONE, true) }
+    }
+
+    /** Permission is missing and the explanation is over. One
+     *  primary action: grant, or open settings when the OS will
+     *  not ask again. No scan button beside a "not allowed" line. */
+    private fun showNeedsPermission() {
+        navBar.visibility = View.VISIBLE
+        syncNav(ID_NAV_NOW)
+        val col = column()
+        val permanent = isPermanentlyDenied()
+        val line = getString(R.string.needs_permission_line)
+        val character = characterView(CharacterMood.NORMAL, line).apply {
+            contentDescription = getString(R.string.needs_permission_character)
+        }
+        col.addView(character, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)))
+        col.addView(centeredLine(line))
+        col.addView(bodyText(getString(
+            if (permanent) R.string.needs_permission_settings_body else R.string.needs_permission_body,
+        )))
+        col.addView(permissionPrimaryButton(), matchWrap())
+        setContent(col)
+        front = Front.NEEDS_PERMISSION
+    }
+
+    /** Detail before the photo permission exists: the same one
+     *  action as the home permission screen, not a scan button. */
+    private fun showDetailNeedsPermission() {
+        navBar.visibility = View.VISIBLE
+        syncNav(ID_NAV_DETAIL)
+        val col = column()
+        val permanent = isPermanentlyDenied()
+        col.addView(bodyText(getString(
+            if (permanent) R.string.detail_needs_settings else R.string.detail_needs_permission,
+        )))
+        col.addView(permissionPrimaryButton(), matchWrap())
+        setContent(col)
+        front = Front.DETAIL_NEEDS_PERMISSION
+    }
+
+    private fun permissionPrimaryButton(): MaterialButton =
         if (isPermanentlyDenied()) {
-            // F1: the OS will not show the dialog again, so the only way
-            // forward is the app's settings screen (the grant lives there).
-            col.addView(bodyText(
-                "写真・動画の許可がオフのままです。設定で「写真と動画」を許可してください。" +
-                    "候補は端末の中だけで見ます。外には送りません。"
-            ))
-            val settingsBtn = filledButton("設定を開く").apply {
+            filledButton(getString(R.string.permission_open_settings), hero = true).apply {
+                id = ID_PERMISSION_GRANT
                 setOnClickListener { openAppSettings() }
             }
-            col.addView(settingsBtn, matchWrap())
         } else {
-            // M1: say what the permission is for, and what it does not do.
-            col.addView(bodyText(
-                getString(R.string.gate_permission_reason)
-            ))
-            val btn = filledButton("許可する").apply {
+            filledButton(getString(R.string.permission_grant), hero = true).apply {
+                id = ID_PERMISSION_GRANT
                 setOnClickListener { requestMediaPermission() }
             }
-            col.addView(btn, matchWrap())
         }
-        setContent(col)
-        gateShown = true
-    }
+
+    private fun centeredLine(text: String): TextView =
+        styledText(text, R.style.TextAppearance_Youryou_TitleMedium).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(8))
+        }
 
     /** Denied, and the OS no longer offers the dialog: asked before,
      *  not granted, and no rationale shown (the user ticked 「今後は確認しない」
@@ -940,10 +1041,22 @@ class MainActivity : AppCompatActivity() {
         // changed (v0.13): Now's range line and grant path describe
         // the grant, so redraw Now rather than leave a stale claim
         // on screen. The scan itself re-reads the grant every time.
-        // F1: back from the app settings with the grant given, the gate
-        // gives way to Now; still refused, the gate simply redraws.
-        if (gateShown) {
-            if (hasMediaPermission()) showNow() else showPermissionGate()
+        // Back from the app settings: a permission screen redraws,
+        // and a grant replaces it with the real front.
+        when (front) {
+            Front.INTRO -> {
+                if (hasMediaPermission()) showNow() else showIntro()
+                return
+            }
+            Front.NEEDS_PERMISSION -> {
+                if (hasMediaPermission()) showNow() else showNeedsPermission()
+                return
+            }
+            Front.DETAIL_NEEDS_PERMISSION -> {
+                if (hasMediaPermission()) showDetail() else showDetailNeedsPermission()
+                return
+            }
+            Front.OTHER -> Unit
         }
         val wideNow = hasWideAccess()
         if (renderedWideAccess != null && renderedWideAccess != wideNow &&
@@ -1859,6 +1972,11 @@ class MainActivity : AppCompatActivity() {
      *  scan the line says so honestly and the figure shows no
      *  freeable slice — nothing has been measured yet. */
     private fun showNow() {
+        if (!hasMediaPermission()) {
+            if (prefsBoolean(PREF_INTRO_DONE)) showNeedsPermission() else showIntro()
+            return
+        }
+        navBar.visibility = View.VISIBLE
         syncNav(ID_NAV_NOW)
         val fs = readDataStatFs()
         val totalBytes = if (hasScanned) allCandidates.sumOf { it.sizeBytes } else 0L
@@ -1883,24 +2001,13 @@ class MainActivity : AppCompatActivity() {
         col.addView(characterView(mood, line), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(120)
         ))
-        col.addView(
-            styledText(line, R.style.TextAppearance_Youryou_TitleMedium).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, dp(8))
-            },
-            matchWrap(),
-        )
+        col.addView(centeredLine(line), matchWrap())
         // The hero action (v0.10, confirmed as THE hero in v0.14):
-        // one big scan button. Bigger than the standard filled
-        // button — taller target, larger label — still inside the
-        // M3 vocabulary (same filled style, same type scale, no new
-        // colors or shapes). It now sits directly under the
-        // companion's line, before every piece of subordinate data,
-        // so a blurred glance lands on exactly one strong shape.
-        val scan = filledButton("スキャンする").apply {
+        // one big scan button. Its label uses the filled-button ink
+        // (onPrimary), not the heading color (onSurface) — that
+        // heading color made 「スキャンする」 unreadable on the fill.
+        val scan = filledButton("スキャンする", hero = true).apply {
             id = ID_SCAN_BUTTON
-            minimumHeight = dp(64)
-            setTextAppearance(R.style.TextAppearance_Youryou_TitleMedium)
             setOnClickListener { startScan() }
         }
         col.addView(scan, matchWrap())
@@ -2010,8 +2117,9 @@ class MainActivity : AppCompatActivity() {
     private fun showDetailNotScanned() {
         syncNav(ID_NAV_DETAIL)
         val col = column()
-        col.addView(bodyText("まだスキャンしていません"))
-        val scan = filledButton("スキャンする").apply {
+        col.addView(bodyText(getString(R.string.detail_not_scanned)))
+        col.addView(bodyText(getString(R.string.detail_not_scanned_hint)))
+        val scan = filledButton("スキャンする", hero = true).apply {
             id = ID_SCAN_BUTTON
             setOnClickListener { startScan() }
         }
@@ -2024,6 +2132,11 @@ class MainActivity : AppCompatActivity() {
      *  one and only place — and B-stage decisions happen only here
      *  (FLOW_v2). */
     private fun showDetail() {
+        if (!hasMediaPermission()) {
+            showDetailNeedsPermission()
+            return
+        }
+        navBar.visibility = View.VISIBLE
         syncNav(ID_NAV_DETAIL)
         if (!hasScanned) {
             showDetailNotScanned()
@@ -2079,7 +2192,8 @@ class MainActivity : AppCompatActivity() {
         }
         val keptItems = CandidateLogic.keptItems(allCandidates, kept)
         if (grouped.isEmpty() && keptItems.isEmpty()) {
-            col.addView(bodyText("候補はまだありません"))
+            col.addView(bodyText(getString(R.string.detail_empty)))
+            col.addView(bodyText(getString(R.string.detail_empty_hint)))
         }
         if (keptItems.isNotEmpty()) {
             if (!first) col.addView(divider())
@@ -2266,7 +2380,7 @@ class MainActivity : AppCompatActivity() {
      *  system apps and this list does not pretend otherwise. */
     private fun showAllApps() {
         val rootLayout = listScreenRoot()
-        val back = textButton("← 詳細").apply {
+        val back = textButton("← 候補").apply {
             setOnClickListener { showDetail() }
         }
         rootLayout.addView(back, wrapWrap())
@@ -2290,7 +2404,7 @@ class MainActivity : AppCompatActivity() {
      *  disable or clear). This app deletes nothing itself. */
     private fun showUnusedApps() {
         val rootLayout = listScreenRoot()
-        val back = textButton("← 詳細").apply {
+        val back = textButton("← 候補").apply {
             setOnClickListener { showDetail() }
         }
         rootLayout.addView(back, wrapWrap())
@@ -2430,6 +2544,12 @@ class MainActivity : AppCompatActivity() {
         // is the promise, and 48dp is the touch floor (Material /
         // WCAG target-size guidance), not a look height. The 4dp
         // gap between the two is the mis-tap boundary (audit M3).
+        // Exact 48dp heights: a MaterialButton's measured height
+        // adds its style's insets on top of the minimum, which
+        // would quietly inflate the row. 48dp is the touch floor.
+        // These two labels are short, so a larger font still fits
+        // on one line inside that height; longer buttons elsewhere
+        // are allowed to grow and wrap.
         val uninstallParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, dp(48),
         ).apply { gravity = Gravity.END }
@@ -2493,17 +2613,18 @@ class MainActivity : AppCompatActivity() {
             .sortedWith(CandidateLogic.detailOrder)
         if (keptItems.isEmpty()) {
             val col = column()
-            val back = textButton("← 詳細").apply {
+            val back = textButton("← 候補").apply {
                 setOnClickListener { showDetail() }
             }
             col.addView(back, wrapWrap())
             col.addView(titleText("残したもの"))
-            col.addView(bodyText("残したものは、まだありません"))
+            col.addView(bodyText(getString(R.string.kept_empty)))
+            col.addView(bodyText(getString(R.string.kept_empty_hint)))
             setContent(col)
             return
         }
         val rootLayout = listScreenRoot()
-        val back = textButton("← 詳細").apply {
+        val back = textButton("← 候補").apply {
             setOnClickListener { showDetail() }
         }
         rootLayout.addView(back, wrapWrap())
@@ -2592,7 +2713,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCategory(cat: CandidateCategory, items: List<Candidate>) {
         val rootLayout = listScreenRoot()
-        val back = textButton("← 詳細").apply {
+        val back = textButton("← 候補").apply {
             setOnClickListener { showDetail() }
         }
         rootLayout.addView(back, wrapWrap())
@@ -2794,7 +2915,15 @@ class MainActivity : AppCompatActivity() {
                 wrapWrap().apply { if (sort.ordinal > 0) marginStart = dp(8) },
             )
         }
-        return row
+        // At a large font the three chips no longer fit the width.
+        // Scrolling keeps every label whole instead of clipping it.
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
     }
 
     /** Quiet horizontal folder-filter chip row (Phase 2), shown only
@@ -2887,7 +3016,12 @@ class MainActivity : AppCompatActivity() {
         // freeable slice. The labels above each bar always name the
         // amount in words; the hue is the second channel.
         rootLayout.addView(amountBar(trashBytes, amountScale, MaterialR.attr.colorTertiary))
-        rootLayout.addView(bodyText("約30日で自動的に消えます"))
+        val nothingYet = !trashUnreadable && trashed.isEmpty() && trashedTotalBytes == 0L
+        if (nothingYet) {
+            rootLayout.addView(bodyText(getString(R.string.freed_empty_hint)))
+        } else if (!trashUnreadable && trashed.isNotEmpty()) {
+            rootLayout.addView(bodyText(getString(R.string.freed_auto_delete)))
+        }
         val nowSec = System.currentTimeMillis() / 1000
         val urgentTrashed = trashed.filter {
             CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
@@ -3759,12 +3893,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun column(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        // Bottom clearance for the Navigation Bar (~80dp) plus spacing.
-        setPadding(dp(16), dp(16), dp(16), dp(112))
+        // The navigation bar is a sibling below this page, so the
+        // page only needs a little air at the bottom — not a gap
+        // tall enough to clear an overlaid bar.
+        setPadding(dp(16), dp(16), dp(16), dp(24))
     }
 
     private fun setContent(col: LinearLayout) {
-        gateShown = false
+        front = Front.OTHER
         contentBox.removeAllViews()
         val scroll = ScrollView(this).apply { addView(col) }
         contentBox.addView(
@@ -3780,7 +3916,7 @@ class MainActivity : AppCompatActivity() {
      *  wrapping one in a ScrollView would force every row to be
      *  laid out and defeat the recycling entirely. */
     private fun setContentFull(view: View) {
-        gateShown = false
+        front = Front.OTHER
         contentBox.removeAllViews()
         contentBox.addView(
             view,
@@ -3797,7 +3933,7 @@ class MainActivity : AppCompatActivity() {
      *  confirm slot at the bottom. */
     private fun listScreenRoot(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(16), dp(16), dp(112))
+        setPadding(dp(16), dp(16), dp(16), dp(24))
     }
 
     private fun <T> recycledList(adapter: RecycledViewAdapter<T>): RecyclerView =
@@ -3840,16 +3976,29 @@ class MainActivity : AppCompatActivity() {
 
     // Buttons by emphasis (M3 component-selection): filled = primary action,
     // outlined = medium, text = low. All keep a 48dp minimum touch target.
-    private fun filledButton(label: String): MaterialButton =
+    // Ink is the button's own on-color. Do not apply a heading text
+    // appearance here: TitleMedium pins colorOnSurface, which fails
+    // contrast on a primary fill (about 2.7:1 light, 1.3:1 dark).
+    private fun filledButton(label: String, hero: Boolean = false): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonStyle).apply {
             text = label
-            minimumHeight = dp(48)
+            minimumHeight = dp(if (hero) 64 else 48)
+            isSingleLine = false
+            maxLines = 3
+            ellipsize = null
+            setTextAppearance(R.style.TextAppearance_Youryou_ButtonFilled)
+            setTextColor(buttonInk(colorOf(MaterialR.attr.colorOnPrimary)))
         }
 
     private fun outlinedButton(label: String): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
             text = label
             minimumHeight = dp(48)
+            isSingleLine = false
+            maxLines = 3
+            ellipsize = null
+            setTextAppearance(R.style.TextAppearance_Youryou_ButtonQuiet)
+            setTextColor(buttonInk(colorOf(MaterialR.attr.colorPrimary)))
         }
 
     private fun textButton(label: String): MaterialButton =
@@ -3859,12 +4008,33 @@ class MainActivity : AppCompatActivity() {
         MaterialButton(this, null, MaterialR.attr.materialButtonStyle).apply {
             text = label
             minimumHeight = dp(48)
+            isSingleLine = false
+            maxLines = 3
+            ellipsize = null
             backgroundTintList = ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
-            setTextColor(colorOf(MaterialR.attr.colorPrimary))
+            setTextAppearance(R.style.TextAppearance_Youryou_ButtonQuiet)
+            setTextColor(buttonInk(colorOf(MaterialR.attr.colorPrimary)))
             rippleColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorPrimary))
             strokeWidth = 0
             elevation = 0f
         }
+
+    /** Enabled ink is the role that belongs on this button. Disabled
+     *  ink steps back so a button that cannot be pressed still looks
+     *  like it cannot (WCAG does not require 4.5:1 on disabled text). */
+    private fun buttonInk(enabledColor: Int): ColorStateList {
+        val base = colorOf(MaterialR.attr.colorOnSurface)
+        val disabled = android.graphics.Color.argb(
+            0x61,
+            android.graphics.Color.red(base),
+            android.graphics.Color.green(base),
+            android.graphics.Color.blue(base),
+        )
+        return ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(disabled, enabledColor),
+        )
+    }
 
     private fun styledText(s: String, appearance: Int): TextView = TextView(this).apply {
         text = s

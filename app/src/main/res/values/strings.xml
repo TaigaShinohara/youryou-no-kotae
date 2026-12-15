@@ -2,7 +2,40 @@
 <resources>
     <string name="app_name">容量のこたえ</string>
     <!-- L2: 今回の UX 修正で触れた画面文言を、Kotlin の直書きから移した。 -->
-    <string name="gate_permission_reason">候補を見るには、写真・動画の許可が必要です。\n候補は端末の中だけで見ます。外には送りません。ゴミ箱へ移すだけで、完全には消しません。</string>
+    <string name="nav_home">ホーム</string>
+    <string name="nav_candidates">候補</string>
+    <string name="nav_trash">ゴミ箱</string>
+
+    <string name="intro_line">空けられそうなものを、一緒に見つけます</string>
+    <string name="intro_body">このアプリは、写真や動画のなかから、空けられそうなものを探します。\n消すのは、あなたが確かめてからです。ゴミ箱へ移すだけで、すぐに消えません。\n中身は、この端末の中だけで見ます。外には送りません。</string>
+    <string name="intro_next">次へ</string>
+    <string name="intro_character">説明：空けられそうなものを見つける手伝いをします。まだ中は見ていません</string>
+
+    <string name="intro_permission_line">写真と動画を、見てもいいですか</string>
+    <string name="intro_permission_body">探すには、写真と動画の許可が必要です。見るだけです。\n今は見送ることもできます。許可は、あとから設定で変えられます。</string>
+    <string name="intro_allow">許可する</string>
+    <string name="intro_later">あとでにする</string>
+    <string name="intro_permission_character">説明：写真と動画の許可が必要です。まだ中は見ていません</string>
+
+    <string name="needs_permission_line">まだ、中を見ていません</string>
+    <string name="needs_permission_body">スキャンするには、写真と動画の許可が必要です。見るだけです。外には送りません。ゴミ箱へ移すだけで、すぐに消えません。</string>
+    <string name="needs_permission_settings_body">写真と動画の許可がオフのままです。設定で「写真と動画」を許可すると、スキャンできます。\n中身は端末の中だけで見ます。外には送りません。</string>
+    <string name="permission_grant">写真と動画を許可する</string>
+    <string name="permission_open_settings">設定を開く</string>
+    <string name="needs_permission_character">いまの状態：まだ許可がありません。候補は見えていません</string>
+
+    <string name="detail_needs_permission">スキャンするには、先に写真と動画の許可が必要です。見るだけです。外には送りません。</string>
+    <string name="detail_needs_settings">スキャンするには、設定で「写真と動画」を許可してください。</string>
+    <string name="detail_not_scanned">まだスキャンしていません</string>
+    <string name="detail_not_scanned_hint">下のボタンで、空けられそうなものを探します。</string>
+    <string name="detail_empty">候補はまだありません</string>
+    <string name="detail_empty_hint">下の「もう一度スキャンする」で、あとから探し直せます。</string>
+
+    <string name="kept_empty">残したものは、まだありません</string>
+    <string name="kept_empty_hint">候補の画面で「残す」を押すと、ここに残ります。</string>
+
+    <string name="freed_empty_hint">まだありません。ホームでスキャンして、候補をゴミ箱へ移すと、ここに残ります。</string>
+    <string name="freed_auto_delete">約30日で自動的に消えます</string>
     <string name="scan_stopped">スキャンをやめたよ</string>
     <string name="cancel">キャンセル</string>
     <string name="pick_select">選ぶ</string>
