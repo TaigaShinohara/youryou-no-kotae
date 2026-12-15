@@ -90,6 +90,23 @@
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
+    <!--
+      Button ink is its own role, never the heading color above.
+      TitleMedium pins colorOnSurface. On a filled primary button that
+      pair was about 2.7:1 in the light theme and 1.3:1 in the dark
+      theme (below WCAG AA 4.5:1). Filled buttons wear onPrimary;
+      quiet buttons (outlined and text) wear primary.
+    -->
+    <style name="TextAppearance_Youryou_ButtonFilled">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/colorOnPrimary</item>
+    </style>
+    <style name="TextAppearance_Youryou_ButtonQuiet">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/colorPrimary</item>
+    </style>
     <style name="TextAppearance_Youryou_BodyLarge">
         <item name="android:textSize">16sp</item>
         <item name="android:textColor">?attr/colorOnSurface</item>

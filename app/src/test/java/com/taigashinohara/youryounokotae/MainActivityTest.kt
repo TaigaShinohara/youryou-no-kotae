@@ -118,6 +118,7 @@ class MainActivityTest {
 
     @Test
     fun navigationSwitchesScreens() {
+        grantMediaPermissions()
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val root = activity.findViewById<View>(android.R.id.content)
 
@@ -1046,16 +1047,23 @@ class MainActivityTest {
 
     @Test
     fun permissionGateCharacterSpeaksHonestly() {
-        // L4: without the media permission the gate's character
-        // must not announce 「何もない。落ち着く」 — nothing has
-        // been SEEN yet. Its spoken state is the honest one.
+        // L4: before anything has been seen, the companion must not
+        // announce 「何もない。落ち着く」. The first screen explains
+        // the app; postponing lands on a permission screen whose
+        // spoken state still says the permission is missing.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val root = activity.findViewById<View>(android.R.id.content)
+        val intro = findById(root, MainActivity.ID_CHARACTER)
+        assertNotNull(intro)
+        assertFalse(intro!!.contentDescription.toString().contains("何もない"))
+        findById(root, MainActivity.ID_INTRO_NEXT)!!.performClick()
+        findById(root, MainActivity.ID_INTRO_LATER)!!.performClick()
         val character = findById(root, MainActivity.ID_CHARACTER)
         assertNotNull(character)
         val desc = character!!.contentDescription.toString()
         assertTrue(desc.contains("まだ許可がありません"))
         assertFalse(desc.contains("何もない"))
+        assertTrue(findById(root, MainActivity.ID_SCAN_BUTTON) == null)
     }
 
     @Test
@@ -1497,7 +1505,8 @@ class MainActivityTest {
         // Freed reads the cumulative counter the same way.
         findById(root, MainActivity.ID_NAV_FREED)!!.performClick()
         assertTrue(allText(root).any { it.contains("ゴミ箱へ移した量") })
-        assertTrue(allText(root).any { it.contains("0 B") })
+        assertTrue(allText(root).any { it.contains("0 KB") })
+        assertFalse(allText(root).any { it.contains("0 B") })
         findById(root, MainActivity.ID_NAV_DETAIL)!!.performClick()
         assertTrue(allText(root).any { it.contains("まだスキャンしていません") })
     }
