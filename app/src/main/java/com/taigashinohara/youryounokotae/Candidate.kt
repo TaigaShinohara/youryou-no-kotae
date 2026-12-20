@@ -1,7 +1,8 @@
 package com.taigashinohara.youryounokotae
 
-import java.util.Calendar
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.util.EnumMap
 
 /** Backup state, three values (user decision 2026-12-01). Never fake a
  *  "none" we cannot verify: anything not positively confirmed is UNKNOWN. */
@@ -205,6 +206,38 @@ object CandidateLogic {
         all.filter { it.uriString !in keptUris && it.isOmakaseSafe }
             .sortedWith(compareByDescending<Candidate> { it.sizeBytes }.thenBy { it.name })
 
+    /** True when at least one active item is omakase-safe, without
+     *  allocating or sorting the full target list. */
+    fun hasOmakaseTargets(all: List<Candidate>, keptUris: Set<String>): Boolean {
+        for (c in all) {
+            if (c.uriString !in keptUris && c.isOmakaseSafe) return true
+        }
+        return false
+    }
+
+    /** Total bytes of all omakase-safe active items without sorting. */
+    fun omakaseTotalBytes(all: List<Candidate>, keptUris: Set<String>): Long {
+        var sum = 0L
+        for (c in all) {
+            if (c.uriString !in keptUris && c.isOmakaseSafe) sum += c.sizeBytes
+        }
+        return sum
+    }
+
+    /** Groups active (non-kept) items by category in a single pass
+     *  without sorting each bucket (used by Detail's category summary
+     *  rows; showCategory sorts the selected category on open). */
+    fun activeByCategoryUnsorted(
+        all: List<Candidate>, keptUris: Set<String>,
+    ): Map<CandidateCategory, List<Candidate>> {
+        val map = EnumMap<CandidateCategory, MutableList<Candidate>>(CandidateCategory::class.java)
+        for (c in all) {
+            if (c.uriString in keptUris) continue
+            map.getOrPut(c.category) { ArrayList() }.add(c)
+        }
+        return map
+    }
+
     /**
      * One row of the omakase sheet's content list (v0.7): everything
      * the row renders — thumbnail source URI, name, size, kind — in a
@@ -332,11 +365,9 @@ object CandidateLogic {
         val days = diffSec / SECONDS_PER_DAY
         if (days == 0L) return "今日"
         if (days < 30L) return "${days}日前"
-        val cal = Calendar.getInstance(Locale.JAPAN).apply {
-            timeInMillis = dateAddedSec * 1000L
-        }
-        val year = cal.get(Calendar.YEAR)
-        val month = cal.get(Calendar.MONTH) + 1
+        val date = Instant.ofEpochSecond(dateAddedSec).atZone(ZoneId.systemDefault())
+        val year = date.year
+        val month = date.monthValue
         val suffix = if (days < 365L) {
             "${(days / 30L).coerceAtLeast(1L)}か月前"
         } else {
@@ -400,25 +431,36 @@ object CandidateLogic {
     /** True when a video looks like a device screen recording by
      *  folder name or common Android filename prefix (Phase 2). */
     fun isScreenRecording(name: String, relativePath: String): Boolean {
-        val p = relativePath.lowercase()
-        if ((p.contains("screen") && (p.contains("record") || p.contains("capture"))) ||
-            p.contains("画面録画")
+        if ((relativePath.contains("screen", ignoreCase = true) &&
+                (relativePath.contains("record", ignoreCase = true) ||
+                    relativePath.contains("capture", ignoreCase = true))) ||
+            relativePath.contains("画面録画")
         ) return true
-        val n = name.lowercase()
-        return n.startsWith("screen_recording") ||
-            n.startsWith("screenrecording") ||
-            n.startsWith("screenrecorder") ||
-            n.startsWith("screen-") ||
-            n.startsWith("svid_")
+        return name.startsWith("screen_recording", ignoreCase = true) ||
+            name.startsWith("screenrecording", ignoreCase = true) ||
+            name.startsWith("screenrecorder", ignoreCase = true) ||
+            name.startsWith("screen-", ignoreCase = true) ||
+            name.startsWith("svid_", ignoreCase = true)
     }
 
     /** True when a media item sits in a known SNS or messenger save
      *  folder (e.g. Pictures/LINE/, WhatsApp Images/) (Phase 2). */
     fun isMessengerMediaPath(relativePath: String): Boolean {
-        if (relativePath.isBlank()) return false
-        for (rawSeg in relativePath.split('/', '\\')) {
-            val seg = rawSeg.trim().lowercase()
-            if (seg.isNotEmpty() && seg in MESSENGER_FOLDERS) return true
+        val len = relativePath.length
+        if (len == 0) return false
+        var i = 0
+        while (i < len) {
+            while (i < len && (relativePath[i] == '/' || relativePath[i] == '\\' || relativePath[i] <= ' ')) i++
+            if (i >= len) break
+            val start = i
+            while (i < len && relativePath[i] != '/' && relativePath[i] != '\\') i++
+            var end = i
+            while (end > start && relativePath[end - 1] <= ' ') end--
+            val segLen = end - start
+            if (segLen in 4..15) {
+                val seg = relativePath.substring(start, end).lowercase()
+                if (seg in MESSENGER_FOLDERS) return true
+            }
         }
         return false
     }
@@ -490,7 +532,8 @@ object CandidateLogic {
         var aBytes = 0L
         var bCount = 0
         var bBytes = 0L
-        for (c in activeItems(all, keptUris)) {
+        for (c in all) {
+            if (c.uriString in keptUris) continue
             if (c.isOmakaseSafe) {
                 aCount++
                 aBytes += c.sizeBytes
@@ -513,20 +556,29 @@ object CandidateLogic {
         return parts.joinToString(" · ")
     }
 
+    private val OMAKASE_MEDIA_KINDS = setOf(
+        CandidateCategory.SCREEN_RECORDING,
+        CandidateCategory.MESSENGER_MEDIA,
+        CandidateCategory.LARGE_PHOTO,
+        CandidateCategory.LARGE_VIDEO,
+        CandidateCategory.DUPLICATE,
+    )
+
     fun omakaseEmptyLine(all: List<Candidate>, keptUris: Set<String>): String {
-        val active = activeItems(all, keptUris)
-        if (active.isEmpty()) return "残したものだけが、残っているよ"
-        if (active.all { it.isRecentScreenshot }) {
+        var hasActive = false
+        var allRecentShot = true
+        var allMedia = true
+        for (c in all) {
+            if (c.uriString in keptUris) continue
+            hasActive = true
+            if (!c.isRecentScreenshot) allRecentShot = false
+            if (c.category !in OMAKASE_MEDIA_KINDS) allMedia = false
+        }
+        if (!hasActive) return "残したものだけが、残っているよ"
+        if (allRecentShot) {
             return "最近のスクショ（${RECENT_SCREENSHOT_DAYS}日以内）は、1件ずつ確認してね"
         }
-        val mediaKinds = setOf(
-            CandidateCategory.SCREEN_RECORDING,
-            CandidateCategory.MESSENGER_MEDIA,
-            CandidateCategory.LARGE_PHOTO,
-            CandidateCategory.LARGE_VIDEO,
-            CandidateCategory.DUPLICATE,
-        )
-        if (active.all { it.category in mediaKinds }) return "写真と動画は、ここでは動かさないよ"
+        if (allMedia) return "写真と動画は、ここでは動かさないよ"
         return "おまかせで空けられるものは、今はないよ"
     }
 

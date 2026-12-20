@@ -362,13 +362,19 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         val dupCounts = HashMap<DupKey, Int>(
             (images.size + videos.size + downloads.size + wideNew.size).coerceAtLeast(16)
         )
+        var hasDups = false
         fun countDups(list: List<RawItem>) {
             for (item in list) {
                 if (item.isFavorite) continue
                 if (item.size > 0L) {
                     val key = DupKey(item.name, item.size)
                     val prev = dupCounts[key]
-                    dupCounts[key] = if (prev == null) 1 else prev + 1
+                    if (prev == null) {
+                        dupCounts[key] = 1
+                    } else {
+                        dupCounts[key] = prev + 1
+                        hasDups = true
+                    }
                 }
             }
         }
@@ -377,12 +383,36 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         countDups(downloads)
         countDups(wideNew)
 
+        val dupKeys: Set<DupKey> = if (hasDups) {
+            val set = HashSet<DupKey>()
+            for ((k, count) in dupCounts) {
+                if (count > 1) set.add(k)
+            }
+            set
+        } else {
+            emptySet()
+        }
+
         val nowSec = System.currentTimeMillis() / 1000
         val oldCutoff = nowSec - TimeUnit.DAYS.toSeconds(OLD_DOWNLOAD_DAYS)
 
         val out = ArrayList<Candidate>()
         val dupPairs = ArrayList<Pair<Candidate, RawItem>>()
         var foundBytes = 0L
+        // Cache leftover-folder lookups per relative path: tens of thousands of
+        // rows typically share a few dozen folders.
+        val leftoverByPath = if (wideAccess && installedPackages.isNotEmpty()) {
+            HashMap<String, String?>()
+        } else {
+            null
+        }
+        fun cachedLeftoverFolder(path: String): String? {
+            val cache = leftoverByPath ?: return null
+            if (cache.containsKey(path)) return cache[path]
+            val resolved = LeftoverLogic.leftoverFolderOf(path, installedPackages)
+            cache[path] = resolved
+            return resolved
+        }
 
         fun classifyList(
             list: List<RawItem>,
@@ -408,7 +438,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                         category = CandidateCategory.INSTALLER
                         reason = "ダウンロードしたインストーラです"
                     }
-                    item.size > 0L && (dupCounts[DupKey(item.name, item.size)] ?: 0) > 1 -> {
+                    hasDups && item.size > 0L && DupKey(item.name, item.size) in dupKeys -> {
                         category = CandidateCategory.DUPLICATE
                         reason = "同じ名前・同じ大きさが複数（中身は未確認）"
                     }
@@ -463,12 +493,9 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     // media rules above had their chance first, so
                     // a screenshot in a live folder keeps its own
                     // category, and only unclaimed rows land here.
-                    allowWide &&
-                        LeftoverLogic.leftoverFolderOf(item.path, installedPackages) != null -> {
+                    allowWide && cachedLeftoverFolder(item.path) != null -> {
                         category = CandidateCategory.LEFTOVER
-                        reason = LeftoverLogic.reasonFor(
-                            LeftoverLogic.leftoverFolderOf(item.path, installedPackages)!!,
-                        )
+                        reason = LeftoverLogic.reasonFor(cachedLeftoverFolder(item.path)!!)
                     }
                     // The wide scan (v0.13): a non-media file none of
                     // the media rules claimed. WideScanLogic decides —

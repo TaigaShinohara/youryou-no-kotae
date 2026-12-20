@@ -47,20 +47,49 @@ object LeftoverLogic {
      *  Android package names actually take. A folder named any
      *  other way (a person's own "Photos2024", say) is not read
      *  as an app's remnant. */
-    private val PACKAGE_NAME =
-        Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
-
-    fun isPackageLikeFolder(name: String): Boolean =
-        PACKAGE_NAME.matches(name)
+    fun isPackageLikeFolder(name: String): Boolean {
+        val len = name.length
+        if (len < 3) return false
+        var segments = 0
+        var i = 0
+        while (i < len) {
+            val first = name[i]
+            if (first !in 'a'..'z') return false
+            i++
+            while (i < len) {
+                val ch = name[i]
+                if (ch == '.') break
+                if (ch !in 'a'..'z' && ch !in '0'..'9' && ch != '_') return false
+                i++
+            }
+            segments++
+            if (i < len) {
+                // Consume '.'; must not end with a trailing dot.
+                i++
+                if (i == len) return false
+            }
+        }
+        return segments >= 2
+    }
 
     /** The top-level folder of a MediaStore relative path
      *  ("com.example.app/files/" → "com.example.app"), or "" when
      *  the file sits at the storage root (no folder to judge). */
     fun topFolderOf(relativePath: String): String {
-        val trimmed = relativePath.trim().trimStart('/', '\\')
-        if (trimmed.isEmpty()) return ""
-        val cut = trimmed.indexOfFirst { it == '/' || it == '\\' }
-        return if (cut < 0) trimmed else trimmed.substring(0, cut)
+        val len = relativePath.length
+        var start = 0
+        while (start < len && (relativePath[start] <= ' ' || relativePath[start] == '/' || relativePath[start] == '\\')) {
+            start++
+        }
+        if (start >= len) return ""
+        var end = start
+        while (end < len && relativePath[end] != '/' && relativePath[end] != '\\') {
+            end++
+        }
+        while (end > start && relativePath[end - 1] <= ' ') {
+            end--
+        }
+        return if (start == 0 && end == len) relativePath else relativePath.substring(start, end)
     }
 
     /**

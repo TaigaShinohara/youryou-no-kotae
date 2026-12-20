@@ -430,6 +430,12 @@ class MainActivity : AppCompatActivity() {
     }
     /** Cached app icons for the sleeping-apps list so scrolling avoids repeated PackageManager IPC. */
     private val appIconCache = HashMap<String, android.graphics.drawable.Drawable?>()
+    private val selectableItemBackgroundRes by lazy {
+        TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
+    }
+    private val selectableItemBackgroundBorderlessRes by lazy {
+        TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, it, true) }.resourceId
+    }
 
     // ---- lifecycle -------------------------------------------------------
 
@@ -981,42 +987,22 @@ class MainActivity : AppCompatActivity() {
      *  (the older copy was removed elsewhere, say), a selection made
      *  against the old scan must not survive onto the new original. */
     private fun dropOriginalSelections() {
-        val originals = allCandidates
-            .filter { it.isDupOriginal }
-            .mapTo(HashSet()) { it.uriString }
-        if (originals.isNotEmpty()) selected.keys.removeAll(originals)
-    }
-
-    /**
-     * Sleeping apps for Detail's separate frame (v0.12), read on a
-     * background thread. The opt-in gate is applied here, once:
-     * without usage access the raw list is not even read, and
-     * [UnusedAppLogic.visibleApps] would return empty regardless.
-     */
-    private fun loadUnusedApps(): List<UnusedApp> {
-        val repo = UnusedAppRepository(this)
-        if (!repo.hasAccess()) return emptyList()
-        return try {
-            repo.loadUnusedCandidates(System.currentTimeMillis(), packageName)
-        } catch (e: Exception) {
-            emptyList()
+        if (selected.isEmpty()) return
+        for (c in allCandidates) {
+            if (c.isDupOriginal) selected.remove(c.uriString)
         }
     }
 
     /**
-     * Every installed app for Detail's all-apps frame (v0.20),
-     * read on a background thread through the same opt-in gate:
-     * without usage access the raw list is not even read, and
-     * [UnusedAppLogic.visibleAllApps] would return empty
-     * regardless.
+     * Loads sleeping apps (v0.12) and all installed apps (v0.20) in a
+     * single PackageManager / UsageStatsManager / StorageStatsManager pass
+     * on a background thread, avoiding duplicate Binder IPC.
      */
-    private fun loadAllApps(): List<UnusedApp> {
-        val repo = UnusedAppRepository(this)
-        if (!repo.hasAccess()) return emptyList()
+    private fun loadAppsPair(): Pair<List<UnusedApp>, List<UnusedApp>> {
         return try {
-            UnusedAppLogic.visibleAllApps(true, repo.loadRaw(), packageName)
+            UnusedAppRepository(this).loadAppsPair(System.currentTimeMillis(), packageName)
         } catch (e: Exception) {
-            emptyList()
+            emptyList<UnusedApp>() to emptyList()
         }
     }
 
@@ -1070,8 +1056,7 @@ class MainActivity : AppCompatActivity() {
         if (!unusedLoaded && UnusedAppRepository(this).hasAccess()) {
             unusedLoaded = true
             Thread {
-                val loaded = loadUnusedApps()
-                val loadedAll = loadAllApps()
+                val (loaded, loadedAll) = loadAppsPair()
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     unusedApps = loaded
@@ -1134,8 +1119,7 @@ class MainActivity : AppCompatActivity() {
             // Sleeping apps ride along on the scan's thread (v0.12);
             // without usage access this is the empty list. The
             // all-apps list (v0.20) rides the same thread and gate.
-            val loadedUnused = loadUnusedApps()
-            val loadedAll = loadAllApps()
+            val (loadedUnused, loadedAll) = loadAppsPair()
             runOnUiThread {
                 // M7: a scan the user cancelled lands here too; its result
                 // is dropped and the screen it left stays as it was.
@@ -1393,6 +1377,8 @@ class MainActivity : AppCompatActivity() {
         scanAnimators = emptyList()
         scanCountUp?.cancel()
         scanCountUp = null
+        scanCharacter?.animate()?.cancel()
+        scanStageView?.animate()?.cancel()
         scanCharacter?.lookPhase = 0f
         scanCharacter = null
         scanStageView = null
@@ -2016,7 +2002,7 @@ class MainActivity : AppCompatActivity() {
         // when storage was measurable. Before a scan there is no
         // freeable slice to show.
         val freeableBytes = if (hasScanned) {
-            CandidateLogic.omakaseTargets(allCandidates, keptUris()).sumOf { it.sizeBytes }
+            CandidateLogic.omakaseTotalBytes(allCandidates, keptUris())
         } else {
             0L
         }
@@ -2151,8 +2137,7 @@ class MainActivity : AppCompatActivity() {
         // nothing was the alternative; the reason line won because
         // it tells the user where the candidates went instead.
         val kept = keptUris()
-        val targets = CandidateLogic.omakaseTargets(allCandidates, kept)
-        if (targets.isNotEmpty()) {
+        if (CandidateLogic.hasOmakaseTargets(allCandidates, kept)) {
             val omakase = filledButton("おまかせで空ける").apply {
                 id = ID_OMAKASE_BUTTON
                 setOnClickListener { showOmakaseSheet() }
@@ -2179,7 +2164,7 @@ class MainActivity : AppCompatActivity() {
         // decision: kept items leave the counts and live in their own
         // list at the end, so a decision once made stays visible as
         // made instead of silently reappearing (UX-05).
-        val grouped = CandidateLogic.byCategory(CandidateLogic.activeItems(allCandidates, kept))
+        val grouped = CandidateLogic.activeByCategoryUnsorted(allCandidates, kept)
         // The category bars are relative to the biggest category, so
         // the sizes compare at a glance (v0.8).
         val maxCategoryBytes = grouped.values.maxOfOrNull { items -> items.sumOf { it.sizeBytes } } ?: 0L
@@ -2190,28 +2175,29 @@ class MainActivity : AppCompatActivity() {
             first = false
             col.addView(categoryRow(cat, items, maxCategoryBytes))
         }
-        val keptItems = CandidateLogic.keptItems(allCandidates, kept)
-        if (grouped.isEmpty() && keptItems.isEmpty()) {
+        val keptCount = if (kept.isEmpty()) 0 else allCandidates.count { it.uriString in kept }
+        if (grouped.isEmpty() && keptCount == 0) {
             col.addView(bodyText(getString(R.string.detail_empty)))
             col.addView(bodyText(getString(R.string.detail_empty_hint)))
         }
-        if (keptItems.isNotEmpty()) {
+        if (keptCount > 0) {
             if (!first) col.addView(divider())
-            col.addView(keptRow(keptItems.size))
+            col.addView(keptRow(keptCount))
         }
         // Sleeping apps live in their own frame at the end of
         // Detail (v0.12): what shows here reflects the usage-access
         // grant honestly — not granted, the not-visible line (the
         // canonical honesty note, unchanged) plus the grant path;
         // granted, the apps themselves, or that there are none.
-        col.addView(unusedAppsSection(maxCategoryBytes))
+        val hasUsageAccess = UnusedAppRepository(this).hasAccess()
+        col.addView(unusedAppsSection(maxCategoryBytes, hasUsageAccess))
         // The all-apps frame (v0.20, gaps M2/M4): every installed
         // app by size, under the sleeping-apps frame. It exists
         // only under the same usage-access grant — without the
         // grant the sleeping frame above already carries the
         // not-visible line and the grant path, and a second
         // locked frame would say nothing new.
-        if (UnusedAppRepository(this).hasAccess() && allApps.isNotEmpty()) {
+        if (hasUsageAccess && allApps.isNotEmpty()) {
             col.addView(allAppsSection(maxCategoryBytes))
         }
         // Rescan path (v0.10): the same scan as Now's hero button,
@@ -2245,9 +2231,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
             setPadding(dp(4), dp(12), dp(4), dp(12))
-            val tv = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            setBackgroundResource(tv.resourceId)
+            setBackgroundResource(selectableItemBackgroundRes)
             contentDescription = "残したもの　${count}件"
             setOnClickListener { showKeptList() }
         }
@@ -2276,8 +2260,8 @@ class MainActivity : AppCompatActivity() {
      *   they cannot go to the MediaStore trash, and this app never
      *   deletes another app.
      */
-    private fun unusedAppsSection(maxCategoryBytes: Long): View {
-        if (!UnusedAppRepository(this).hasAccess()) {
+    private fun unusedAppsSection(maxCategoryBytes: Long, hasUsageAccess: Boolean): View {
+        if (!hasUsageAccess) {
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             box.addView(bodyText("眠ったアプリ：まだ見えていません"))
             val grant = textButton("使用状況へのアクセスを許可する").apply {
@@ -2303,9 +2287,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
             setPadding(dp(4), dp(12), dp(4), dp(12))
-            val tv = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            setBackgroundResource(tv.resourceId)
+            setBackgroundResource(selectableItemBackgroundRes)
             contentDescription = "眠ったアプリ　${unusedApps.size}件　${CandidateLogic.formatSize(total)}"
             setOnClickListener { showUnusedApps() }
         }
@@ -2346,9 +2328,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
             setPadding(dp(4), dp(12), dp(4), dp(12))
-            val tv = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            setBackgroundResource(tv.resourceId)
+            setBackgroundResource(selectableItemBackgroundRes)
             contentDescription = "すべてのアプリ　${allApps.size}件　${CandidateLogic.formatSize(total)}"
             setOnClickListener { showAllApps() }
         }
@@ -2667,9 +2647,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
             setPadding(dp(4), dp(12), dp(4), dp(12))
-            val tv = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-            setBackgroundResource(tv.resourceId)
+            setBackgroundResource(selectableItemBackgroundRes)
             contentDescription = "$label　${items.size}件　${CandidateLogic.formatSize(total)}"
             setOnClickListener { showCategory(cat, items) }
         }
@@ -2724,11 +2702,17 @@ class MainActivity : AppCompatActivity() {
         var selectedFolder: String? = null
         val folders = CandidateLogic.topFolders(items)
         fun visibleItems(): List<Candidate> = CandidateLogic.filterByFolder(currentItems, selectedFolder)
+        val onClearSelection: () -> Unit
         if (cat == CandidateCategory.DUPLICATE) {
             lateinit var groupAdapter: RecycledViewAdapter<DuplicateLogic.DuplicateGroup>
             fun resubmit() {
                 groupAdapter.submit(DuplicateLogic.groupedForDisplay(visibleItems(), detailSort))
             }
+            fun refreshSelectionOnly() {
+                groupAdapter.notifyDataSetChanged()
+                refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
+            }
+            onClearSelection = { refreshSelectionOnly() }
             rootLayout.addView(sortRow { resubmit() })
             if (folders.isNotEmpty()) {
                 rootLayout.addView(folderFilterRow(folders, { selectedFolder }) { chosen ->
@@ -2749,12 +2733,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
                 resubmit()
-                refreshConfirmBar(confirmSlot) { refresh() }
+                refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
             }
             groupAdapter = RecycledViewAdapter(
                 DuplicateLogic.groupedForDisplay(visibleItems(), detailSort)
             ) { group ->
-                duplicateGroupCard(group, maxSizeBytes) { refresh() }
+                duplicateGroupCard(group, maxSizeBytes, onChanged = { refresh() }, onSelectionChanged = { refreshSelectionOnly() })
             }
             rootLayout.addView(
                 recycledList(groupAdapter),
@@ -2765,6 +2749,11 @@ class MainActivity : AppCompatActivity() {
             fun resubmit() {
                 adapter.submit(CandidateLogic.sortedFor(detailSort, visibleItems()))
             }
+            fun refreshSelectionOnly() {
+                adapter.notifyDataSetChanged()
+                refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
+            }
+            onClearSelection = { refreshSelectionOnly() }
             // Ordering (v0.12, gap U1): one quiet chip row — the order
             // changes, nothing else does. Sorting updates the adapter in
             // place without tearing down the RecyclerView.
@@ -2783,9 +2772,9 @@ class MainActivity : AppCompatActivity() {
             // window of cards ever exists. Only undecided items here:
             // keeping one moves it to the kept list at the end of
             // Detail (UX-05), it does not stay in place.
-            // After a keep / pick, re-derive only this category's list and
-            // rebind the window in place: the screen is not rebuilt, so
-            // the scroll position survives the action.
+            // After a keep, re-derive only this category's list; after
+            // a selection toggle, rebind visible rows in place without
+            // re-filtering or re-sorting the whole category.
             fun refresh() {
                 val kept = keptUris()
                 val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
@@ -2799,10 +2788,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
                 resubmit()
-                refreshConfirmBar(confirmSlot) { refresh() }
+                refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
             }
             adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, visibleItems())) { c ->
-                candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes) { refresh() }
+                candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes, onChanged = { refresh() }, onSelectionChanged = { refreshSelectionOnly() })
             }
             rootLayout.addView(
                 recycledList(adapter),
@@ -2811,7 +2800,7 @@ class MainActivity : AppCompatActivity() {
         }
         rootLayout.addView(confirmSlot, matchWrap())
         setContentFull(rootLayout)
-        refreshConfirmBar(confirmSlot) { showCategory(cat, currentItems) }
+        refreshConfirmBar(confirmSlot, onClearSelection)
     }
 
     /**
@@ -2824,6 +2813,7 @@ class MainActivity : AppCompatActivity() {
         group: DuplicateLogic.DuplicateGroup,
         maxSizeBytes: Long,
         onChanged: () -> Unit,
+        onSelectionChanged: () -> Unit = onChanged,
     ): View {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2851,7 +2841,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         for (copy in group.copies) selected[copy.uriString] = copy
                     }
-                    onChanged()
+                    onSelectionChanged()
                 }
             }
             inner.addView(
@@ -2861,7 +2851,10 @@ class MainActivity : AppCompatActivity() {
         }
         for (member in group.members) {
             inner.addView(
-                candidateCard(member, isKept = false, maxSizeBytes = maxSizeBytes, onChanged = onChanged)
+                candidateCard(
+                    member, isKept = false, maxSizeBytes = maxSizeBytes,
+                    onChanged = onChanged, onSelectionChanged = onSelectionChanged,
+                )
             )
         }
         val card = MaterialCardView(this).apply {
@@ -3263,7 +3256,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun candidateCard(
-        c: Candidate, isKept: Boolean, maxSizeBytes: Long = 0L, onChanged: () -> Unit,
+        c: Candidate,
+        isKept: Boolean,
+        maxSizeBytes: Long = 0L,
+        onChanged: () -> Unit,
+        onSelectionChanged: () -> Unit = onChanged,
     ): View {
         val isSelected = selected.containsKey(c.uriString)
         val inner = LinearLayout(this).apply {
@@ -3289,9 +3286,7 @@ class MainActivity : AppCompatActivity() {
             contentDescription = "プレビューを開く：${c.name}"
             isClickable = true
             isFocusable = true
-            val tv = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
-            setBackgroundResource(tv.resourceId)
+            setBackgroundResource(selectableItemBackgroundBorderlessRes)
             setImageResource(kindIconRes(c.category))
             setColorFilter(colorOf(MaterialR.attr.colorOnSurfaceVariant))
             tag = c.uriString
@@ -3373,7 +3368,7 @@ class MainActivity : AppCompatActivity() {
             pick.setOnClickListener {
                 if (selected.containsKey(c.uriString)) selected.remove(c.uriString)
                 else selected[c.uriString] = c
-                onChanged()
+                onSelectionChanged()
             }
             row.addView(pick, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT

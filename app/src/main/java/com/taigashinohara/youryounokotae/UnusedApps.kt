@@ -274,4 +274,20 @@ class UnusedAppRepository(private val context: Context) {
         out.sortWith(compareByDescending<UnusedApp> { it.sizeBytes }.thenBy { it.label })
         return out
     }
+
+    /**
+     * Loads both the sleeping-app candidates and the full installed-app
+     * list in a single PackageManager / UsageStatsManager / StorageStatsManager
+     * pass, avoiding duplicate Binder IPC when both lists are needed.
+     */
+    fun loadAppsPair(
+        nowMs: Long = System.currentTimeMillis(),
+        ownPackage: String = context.packageName,
+    ): Pair<List<UnusedApp>, List<UnusedApp>> {
+        if (!hasAccess()) return emptyList<UnusedApp>() to emptyList()
+        val raw = loadRaw()
+        val unused = UnusedAppLogic.visibleApps(true, raw, nowMs, ownPackage)
+        val all = UnusedAppLogic.visibleAllApps(true, raw, ownPackage)
+        return unused to all
+    }
 }

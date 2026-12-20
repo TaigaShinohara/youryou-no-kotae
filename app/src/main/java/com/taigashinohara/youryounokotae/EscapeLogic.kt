@@ -138,11 +138,17 @@ object EscapeHash {
         return String(out)
     }
 
-    fun of(open: () -> InputStream?): Pair<String, Long>? {
+    fun of(open: () -> InputStream?): Pair<String, Long>? =
+        of(MessageDigest.getInstance("SHA-256"), ByteArray(BUFFER_SIZE), open)
+
+    internal fun of(
+        digest: MessageDigest,
+        buffer: ByteArray,
+        open: () -> InputStream?,
+    ): Pair<String, Long>? {
         return try {
             open()?.use { input ->
-                val digest = MessageDigest.getInstance("SHA-256")
-                val buffer = ByteArray(BUFFER_SIZE)
+                digest.reset()
                 var total = 0L
                 while (true) {
                     val read = input.read(buffer)
@@ -195,6 +201,9 @@ object EscapeLogic {
  */
 class EscapeEngine(private val dest: EscapeDest) {
 
+    private val digest = MessageDigest.getInstance("SHA-256")
+    private val buffer = ByteArray(EscapeHash.BUFFER_SIZE)
+
     fun escape(
         item: EscapeItem,
         taken: MutableMap<String, DestEntry>,
@@ -227,7 +236,7 @@ class EscapeEngine(private val dest: EscapeDest) {
             }
             taken[created.name] = created
 
-            val digest = MessageDigest.getInstance("SHA-256")
+            digest.reset()
             var copied = 0L
             var copyError = false
             var cancelled = false
@@ -238,7 +247,6 @@ class EscapeEngine(private val dest: EscapeDest) {
                         copyError = true
                     } else {
                         output.use { out ->
-                            val buffer = ByteArray(EscapeHash.BUFFER_SIZE)
                             while (true) {
                                 if (isCancelled()) {
                                     cancelled = true
@@ -273,7 +281,7 @@ class EscapeEngine(private val dest: EscapeDest) {
                 )
             }
             val sourceHash = EscapeHash.toHex(digest.digest())
-            val back = EscapeHash.of { dest.openRead(created) }
+            val back = EscapeHash.of(digest, buffer) { dest.openRead(created) }
             if (back == null || back.first != sourceHash || back.second != copied) {
                 val removed = dest.delete(created)
                 if (removed) taken.remove(created.name)
@@ -287,11 +295,11 @@ class EscapeEngine(private val dest: EscapeDest) {
         // A same-named file already exists: prove or rename, never
         // overwrite. Hash the source first; an unreadable original
         // fails before creating anything new.
-        val source = EscapeHash.of(openSource)
+        val source = EscapeHash.of(digest, buffer, openSource)
             ?: return EscapeOutcome.Failed(item, "元のファイルが読めませんでした")
 
         val existingHash = if (existing.sizeBytes == source.second) {
-            EscapeHash.of { dest.openRead(existing) }
+            EscapeHash.of(digest, buffer) { dest.openRead(existing) }
         } else {
             null
         }
@@ -319,7 +327,6 @@ class EscapeEngine(private val dest: EscapeDest) {
             } else {
                 input.use { inp ->
                     output.use { out ->
-                        val buffer = ByteArray(EscapeHash.BUFFER_SIZE)
                         while (true) {
                             if (isCancelled()) {
                                 cancelled = true
@@ -358,7 +365,7 @@ class EscapeEngine(private val dest: EscapeDest) {
         // Verification: read the copy back and compare size +
         // hash with the source's. Only a match is "escaped" —
         // anything else is removed and reported, never recorded.
-        val back = EscapeHash.of { dest.openRead(created) }
+        val back = EscapeHash.of(digest, buffer) { dest.openRead(created) }
         if (back == null || back.first != source.first || back.second != source.second) {
             val removed = dest.delete(created)
             if (removed) taken.remove(created.name)
@@ -427,7 +434,16 @@ object EscapeRecords {
     fun applyTo(
         candidates: List<Candidate>, records: Map<String, EscapeRecord>,
     ): List<Candidate> {
-        if (records.isEmpty()) return candidates
+        if (records.isEmpty() || candidates.isEmpty()) return candidates
+        var anyChanged = false
+        for (c in candidates) {
+            val record = records[c.uriString]
+            if (record != null && record.sizeBytes == c.sizeBytes && !c.escapedVerified) {
+                anyChanged = true
+                break
+            }
+        }
+        if (!anyChanged) return candidates
         return candidates.map { c ->
             val record = records[c.uriString]
             if (record != null && record.sizeBytes == c.sizeBytes && !c.escapedVerified) {
