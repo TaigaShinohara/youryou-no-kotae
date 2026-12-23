@@ -319,6 +319,14 @@ class MainActivity : AppCompatActivity() {
         const val ID_PERMISSION_GRANT = 1043
         const val ID_INTRO_LATER = 1044
         const val ID_CARD_PICK = 1045
+        const val ID_INTRO_SKIP = 1046
+        const val ID_INTRO_BACK = 1047
+        const val ID_INTRO_TRY = 1048
+        const val ID_INTRO_TRY_LATER = 1049
+        const val ID_INTRO_PRAISE = 1050
+        const val ID_INTRO_CHOICE_FEAR = 1051
+        const val ID_INTRO_CHOICE_EFFORT = 1052
+        const val ID_INTRO_CHOICE_UNSURE = 1053
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -327,6 +335,10 @@ class MainActivity : AppCompatActivity() {
          *  or postponed). Until then the app does not ask for the
          *  photo permission. */
         private const val PREF_INTRO_DONE = "introDone"
+        /** The trouble picked in the introduction ([Worry] name). It
+         *  stays on the device and only sets the first list order. */
+        private const val PREF_INTRO_WORRY = "introWorry"
+        private const val STATE_INTRO = "intro"
         private const val REQ_TRASH = 2002
         private const val REQ_UNTRASH = 2004
         private const val REQ_OMAKASE = 2005
@@ -358,8 +370,8 @@ class MainActivity : AppCompatActivity() {
      *  [setContentFull], then set again by the screen that owns it. */
     private enum class Front { INTRO, NEEDS_PERMISSION, DETAIL_NEEDS_PERMISSION, OTHER }
     private var front = Front.OTHER
-    /** 0 = what the app does, 1 = why the permission is needed. */
-    private var introPage = 0
+    /** The first-run pages, while they are up. */
+    private var onboarding: OnboardingView? = null
     /** Detail category-list ordering (v0.12): session state; the
      *  default is the long-standing safety-first order. */
     private var detailSort = DetailSort.DEFAULT
@@ -547,10 +559,22 @@ class MainActivity : AppCompatActivity() {
         // Without it, a short explanation comes first (v0.21) — the
         // permission is asked only after the person has read why,
         // and they can postpone.
+        detailSort = OnboardingLogic.firstSort(Worry.from(prefsString(PREF_INTRO_WORRY)))
+        val halfway = savedInstanceState?.getBundle(STATE_INTRO)
         when {
+            // Rotated or restored partway: carry on from the same page,
+            // even when the permission has just been given.
+            halfway != null -> showIntro(OnboardingState.from(halfway))
             hasMediaPermission() -> showNow()
             prefsBoolean(PREF_INTRO_DONE) -> showNeedsPermission()
             else -> showIntro()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (front == Front.INTRO) {
+            onboarding?.let { outState.putBundle(STATE_INTRO, it.state.toBundle()) }
         }
     }
 
@@ -641,6 +665,15 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_PERMISSIONS) {
+            if (front == Front.INTRO) {
+                if (hasMediaPermission()) {
+                    onboarding?.onPermissionGranted()
+                } else {
+                    finishIntro()
+                    showNeedsPermission()
+                }
+                return
+            }
             if (hasMediaPermission()) {
                 // A scan that was waiting on this permission starts
                 // now; otherwise just show the front (v0.10: no
@@ -816,65 +849,41 @@ class MainActivity : AppCompatActivity() {
         )
     } catch (e: Exception) { null }
 
-    /** First launch, before any permission question: what the app
-     *  does, then why the permission is needed, with a way to wait. */
-    private fun showIntro() {
-        navBar.visibility = View.GONE
-        if (introPage == 0) showIntroPurpose() else showIntroPermission()
-    }
-
-    private fun showIntroPurpose() {
-        setTopBar(getString(R.string.app_name), tinted = true)
-        val line = getString(R.string.intro_line)
-        val character = characterView(CharacterMood.NORMAL, line).apply {
-            contentDescription = getString(R.string.intro_character)
-        }
-        val col = column()
-        col.addView(bodyText(getString(R.string.intro_body)))
-        val next = filledButton(getString(R.string.intro_next), hero = true).apply {
-            id = ID_INTRO_NEXT
-            setOnClickListener {
-                introPage = 1
-                showIntroPermission()
+    /** First launch: the paged introduction (docs/ONBOARDING_v1.md).
+     *  It ends in the first real scan, or — skipped, postponed or
+     *  denied — on the screen that offers the permission. */
+    private fun showIntro(state: OnboardingState = OnboardingState()) {
+        val view = OnboardingView(this, state, object : OnboardingView.Listener {
+            override fun hasPermission() = hasMediaPermission()
+            override fun onAskPermission() = requestMediaPermission()
+            override fun onWorry(worry: Worry) {
+                detailSort = OnboardingLogic.firstSort(worry)
+                prefsEdit { putString(PREF_INTRO_WORRY, worry.name) }
             }
-        }
-        col.addView(next, matchWrap().apply { topMargin = dp(16) })
-        setContent(page(frontPanel(line, character), col))
+            override fun onLeave(tryLater: Boolean) {
+                finishIntro()
+                showNow()
+                if (tryLater) showSnack(getString(R.string.intro_try_later_line))
+            }
+            override fun onStartScan() {
+                finishIntro()
+                startScan()
+            }
+        })
+        setTopBar(getString(R.string.app_name), tinted = true, onBack = { view.goBack() })
+        toolbar.visibility = View.GONE
+        backToParent.isEnabled = view.canGoBack
+        view.onPageChanged = { backToParent.isEnabled = view.canGoBack }
+        setContentFull(view)
+        onboarding = view
         front = Front.INTRO
         navBar.visibility = View.GONE
-    }
-
-    private fun showIntroPermission() {
-        setTopBar(getString(R.string.app_name), tinted = true)
-        val line = getString(R.string.intro_permission_line)
-        val character = characterView(CharacterMood.NORMAL, line).apply {
-            contentDescription = getString(R.string.intro_permission_character)
-        }
-        val col = column()
-        col.addView(bodyText(getString(R.string.intro_permission_body)))
-        val allow = filledButton(getString(R.string.intro_allow), hero = true).apply {
-            id = ID_PERMISSION_GRANT
-            setOnClickListener {
-                finishIntro()
-                requestMediaPermission()
-            }
-        }
-        col.addView(allow, matchWrap().apply { topMargin = dp(16) })
-        val later = textButton(getString(R.string.intro_later)).apply {
-            id = ID_INTRO_LATER
-            setOnClickListener {
-                finishIntro()
-                showNeedsPermission()
-            }
-        }
-        col.addView(later, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
-        setContent(page(frontPanel(line, character), col))
-        front = Front.INTRO
-        navBar.visibility = View.GONE
+        view.requestApplyInsets()
     }
 
     private fun finishIntro() {
-        introPage = 0
+        onboarding = null
+        navBar.visibility = View.VISIBLE
         prefsEdit { putBoolean(PREF_INTRO_DONE, true) }
     }
 
@@ -1060,7 +1069,9 @@ class MainActivity : AppCompatActivity() {
         // and a grant replaces it with the real front.
         when (front) {
             Front.INTRO -> {
-                if (hasMediaPermission()) showNow() else showIntro()
+                // The pages keep their place; a grant made in the OS
+                // settings simply opens the last one.
+                if (hasMediaPermission()) onboarding?.onPermissionGranted()
                 return
             }
             Front.NEEDS_PERMISSION -> {
@@ -1201,7 +1212,7 @@ class MainActivity : AppCompatActivity() {
      *  animator duration scale is 0 when animations are off. The
      *  scanning screen then holds everything still and updates
      *  only the information. */
-    private fun motionEnabled(): Boolean = ScanProgressLogic.animationsEnabled(
+    internal fun motionEnabled(): Boolean = ScanProgressLogic.animationsEnabled(
         try {
             Settings.Global.getFloat(
                 contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
@@ -2000,7 +2011,7 @@ class MainActivity : AppCompatActivity() {
         }
         setTopBar(getString(R.string.app_name), tinted = true)
         val col = column()
-        val scan = filledButton("スキャンする", hero = true).apply {
+        val scan = filledButton(getString(R.string.scan_action), hero = true).apply {
             id = ID_SCAN_BUTTON
             setOnClickListener { startScan() }
         }
@@ -2124,7 +2135,7 @@ class MainActivity : AppCompatActivity() {
         val col = column()
         col.addView(styledText(getString(R.string.detail_not_scanned), R.style.TextAppearance_Youryou_TitleMedium))
         col.addView(noteText(getString(R.string.detail_not_scanned_hint)))
-        val scan = filledButton("スキャンする", hero = true).apply {
+        val scan = filledButton(getString(R.string.scan_action), hero = true).apply {
             id = ID_SCAN_BUTTON
             setOnClickListener { startScan() }
         }
@@ -3518,13 +3529,13 @@ class MainActivity : AppCompatActivity() {
 
     // ---- view helpers ---------------------------------------------------------
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    internal fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun colorOf(attr: Int): Int = MaterialColors.getColor(this, attr, 0)
+    internal fun colorOf(attr: Int): Int = MaterialColors.getColor(this, attr, 0)
 
     /** A plain color resource: the luggage and selection colors that
      *  have no theme role. */
-    private fun resColor(resId: Int): Int =
+    internal fun resColor(resId: Int): Int =
         ContextCompat.getColor(this, resId)
 
     private fun matchWrap() = LinearLayout.LayoutParams(
@@ -3575,6 +3586,7 @@ class MainActivity : AppCompatActivity() {
     /** What this screen is called, and — on an inner list — the way back. */
     private fun setTopBar(title: String, tinted: Boolean = false, onBack: (() -> Unit)? = null) {
         val isAppName = title == getString(R.string.app_name)
+        toolbar.visibility = View.VISIBLE
         toolbar.title = title
         toolbar.setTitleTextAppearance(
             this,
@@ -3599,7 +3611,7 @@ class MainActivity : AppCompatActivity() {
 
     /** What a tile's shape says: filled = can be left to omakase,
      *  outlined = look at it one by one, plain = neither. */
-    private enum class Tile { PACKED, CHECK, PLAIN }
+    internal enum class Tile { PACKED, CHECK, PLAIN }
 
     private fun tileBackground(tile: Tile): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(13).toFloat()
@@ -3613,7 +3625,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun tileView(iconRes: Int, tile: Tile): ImageView = ImageView(this).apply {
+    internal fun tileView(iconRes: Int, tile: Tile): ImageView = ImageView(this).apply {
         background = tileBackground(tile)
         scaleType = ImageView.ScaleType.CENTER
         setImageResource(iconRes)
@@ -3712,7 +3724,7 @@ class MainActivity : AppCompatActivity() {
     // Ink is the button's own on-color. Do not apply a heading text
     // appearance here: TitleMedium pins colorOnSurface, which fails
     // contrast on a primary fill (about 2.7:1 light, 1.3:1 dark).
-    private fun filledButton(label: String, hero: Boolean = false): MaterialButton =
+    internal fun filledButton(label: String, hero: Boolean = false): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonStyle).apply {
             text = keepUnits(label)
             minimumHeight = dp(if (hero) 64 else 60)
@@ -3724,7 +3736,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(buttonInk(colorOf(MaterialR.attr.colorOnPrimary)))
         }
 
-    private fun outlinedButton(label: String): MaterialButton =
+    internal fun outlinedButton(label: String): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
             text = label
             minimumHeight = dp(56)
@@ -3737,7 +3749,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(buttonInk(colorOf(MaterialR.attr.colorPrimary)))
         }
 
-    private fun textButton(label: String): MaterialButton =
+    internal fun textButton(label: String): MaterialButton =
         // Material 1.12 has no materialButtonTextStyle defStyleAttr; a text
         // button is the filled button with a transparent container, primary
         // label and a primary ripple (Widget.Material3.Button.TextButton).
@@ -3788,7 +3800,7 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun styledText(s: String, appearance: Int): TextView = TextView(this).apply {
+    internal fun styledText(s: String, appearance: Int): TextView = TextView(this).apply {
         text = s
         setTextAppearance(appearance)
     }

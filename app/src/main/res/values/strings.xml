@@ -7,16 +7,87 @@
     <string name="nav_trash">ゴミ箱</string>
     <string name="back_to_candidates">候補に戻る</string>
 
-    <string name="intro_line">空けられそうなものを、\n一緒に見つけます</string>
-    <string name="intro_body">このアプリは、写真や動画のなかから、空けられそうなものを探します。\n消すのは、あなたが確かめてからです。ゴミ箱へ移すだけで、すぐに消えません。\n中身は、この端末の中だけで見ます。外には送りません。</string>
+    <!-- 初回オンボーディング。1ページ1主張（docs/ONBOARDING_v1.md）。 -->
     <string name="intro_next">次へ</string>
-    <string name="intro_character">説明：空けられそうなものを見つける手伝いをします。まだ中は見ていません</string>
-
+    <string name="intro_back">前のページに戻る</string>
+    <string name="intro_skip">スキップ</string>
+    <string name="intro_hook">消すのが怖くて、\nそのままに</string>
+    <string name="intro_hook_sub">消さないまま、荷物は少しずつたまります。</string>
+    <string name="intro_hook_art">たくさんの荷物の横に立つ相棒</string>
+    <string name="intro_choice">いちばん\n困っているのは、どれ？</string>
+    <string name="intro_choice_spoken">いちばん困っているのは、どれ？ 選ぶと、次へ進みます</string>
+    <string name="intro_choice_fear">大事なものまで消しそうで怖い</string>
+    <string name="intro_choice_effort">多すぎて、選ぶのが面倒</string>
+    <string name="intro_choice_unsure">まだわからない</string>
+    <string name="intro_match_fear">「消すのが怖い」\nあなたに、ぴったり</string>
+    <string name="intro_match_fear_sub">移す前に、あなたが確かめられます。</string>
+    <string name="intro_match_effort">「選ぶのが面倒」な\nあなたに、ぴったり</string>
+    <string name="intro_match_effort_sub">迷わず手放せそうなものを、先に分けておきます。</string>
+    <string name="intro_match_unsure">まずは一緒に、\n見てみましょう</string>
+    <string name="intro_match_unsure_sub">見るだけなら、何も変わりません。</string>
+    <string name="intro_match_art">選んだ答えと相棒が、並んでいます</string>
+    <string name="intro_identity">空けられそうなものを、\n一緒に見つける</string>
+    <string name="intro_identity_sub">「容量のこたえ」は、そのためのアプリです。</string>
+    <string name="intro_identity_art">相棒が、手放せそうなものを探しています</string>
+    <string name="intro_restore">まちがえても、\n30日は戻せる</string>
+    <string name="intro_restore_sub">すぐには消しません。ゴミ箱へ移すだけです。</string>
+    <string name="intro_restore_art">スクショが、ゴミ箱から戻ってくる図</string>
+    <string name="intro_omakase">迷わないものは、\nまとめて任せる</string>
+    <string name="intro_omakase_sub">スクショや、使い終わったインストーラなどです。</string>
+    <string name="intro_omakase_art">手放せそうなものが、1つにまとまった図</string>
+    <string name="intro_step_scan">スキャンする</string>
+    <string name="intro_step_scan_spoken">使い方の1つめ。スキャンする</string>
+    <string name="intro_step_scan_sub">ホームのボタンを押すと、探し始めます。</string>
+    <string name="intro_step_scan_art">ホームの「スキャンする」ボタン</string>
+    <string name="intro_step_look">候補を見る</string>
+    <string name="intro_step_look_spoken">使い方の2つめ。候補を見る</string>
+    <string name="intro_step_look_sub">手放せそうなものが、種類ごとに並びます。</string>
+    <string name="intro_step_look_art">スクショ、インストーラ、大きな動画が並んだ一覧</string>
+    <string name="intro_step_trash">ゴミ箱へ移す</string>
+    <string name="intro_step_trash_spoken">使い方の3つめ。ゴミ箱へ移す</string>
+    <string name="intro_step_trash_sub">空きが増えるのは、ゴミ箱を空にした後です。</string>
+    <string name="intro_step_trash_art">スクショが、ゴミ箱に入る図</string>
+    <string name="intro_mock_screenshot">スクショ</string>
+    <string name="intro_mock_installer">インストーラ</string>
+    <string name="intro_mock_video">大きな動画</string>
+    <string name="intro_try">試しに、\n1つ手放してみる</string>
+    <string name="intro_try_sample">見本のスクショ</string>
+    <string name="intro_try_action">ゴミ箱へ入れる</string>
+    <string name="intro_try_later">あとで試す</string>
+    <string name="intro_try_later_line">あとで、ここから始められます</string>
+    <string name="intro_result">1つ、\n身軽になりました</string>
+    <string name="intro_result_sub">見本なので、端末の中は変わっていません。</string>
+    <string name="intro_result_art">荷物がなくなり、落ち着いた相棒</string>
+    <string name="intro_future">減らすと、落ち着く</string>
+    <string name="intro_future_sub">気になった日に開いて、少しずつ。</string>
+    <string name="intro_future_art">荷物が、3つ、1つ、0と減っていく相棒</string>
     <string name="intro_permission_line">写真と動画を、\n見てもいいですか</string>
-    <string name="intro_permission_body">探すには、写真と動画の許可が必要です。見るだけです。\n今は見送ることもできます。許可は、あとから設定で変えられます。</string>
+    <string name="intro_permission_body">探すには、写真と動画の許可が必要です。\n見るだけで、外には送りません。</string>
+    <string name="intro_permission_art">写真と動画</string>
     <string name="intro_allow">許可する</string>
     <string name="intro_later">あとでにする</string>
-    <string name="intro_permission_character">説明：写真と動画の許可が必要です。まだ中は見ていません</string>
+    <string name="intro_start">最初のスキャンを、\nしてみる</string>
+    <string name="intro_start_sub_fear">見るだけです。まだ何も移しません。</string>
+    <string name="intro_start_sub_effort">押したら、並ぶのを待つだけです。</string>
+    <string name="intro_start_sub_unsure">まず、何があるかを見てみましょう。</string>
+    <string name="intro_start_art">スキャンを待っている相棒</string>
+    <string name="scan_action">スキャンする</string>
+    <!-- 押したことへの一言。同じ文が続かないように、順に使う。 -->
+    <string-array name="intro_praise_choice">
+        <item>教えてくれて、ありがとう</item>
+        <item>わかりました。そこから始めます</item>
+        <item>その困りごと、一緒に見ていきます</item>
+    </string-array>
+    <string-array name="intro_praise_try">
+        <item>できました。本物も、同じ考え方です</item>
+        <item>その調子です。1つ移せました</item>
+        <item>はい、ちゃんとゴミ箱へ入りました</item>
+    </string-array>
+    <string-array name="intro_praise_start">
+        <item>準備は終わりです。見てきます</item>
+        <item>ここまで、ありがとう。探してきます</item>
+        <item>最初の一歩です。一緒に見ましょう</item>
+    </string-array>
 
     <string name="needs_permission_line">まだ、中を見ていません</string>
     <string name="needs_permission_body">スキャンするには、写真と動画の許可が必要です。見るだけです。外には送りません。ゴミ箱へ移すだけで、すぐに消えません。</string>

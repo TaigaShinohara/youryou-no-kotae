@@ -1021,11 +1021,8 @@ class MainActivityTest {
         // spoken state still says the permission is missing.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val root = activity.findViewById<View>(android.R.id.content)
-        val intro = findById(root, MainActivity.ID_CHARACTER)
-        assertNotNull(intro)
-        assertFalse(intro!!.contentDescription.toString().contains("何もない"))
-        findById(root, MainActivity.ID_INTRO_NEXT)!!.performClick()
-        findById(root, MainActivity.ID_INTRO_LATER)!!.performClick()
+        assertFalse(allText(root).any { it.contains("何もない") })
+        findById(root, MainActivity.ID_INTRO_SKIP)!!.performClick()
         val character = findById(root, MainActivity.ID_CHARACTER)
         assertNotNull(character)
         val desc = character!!.contentDescription.toString()
