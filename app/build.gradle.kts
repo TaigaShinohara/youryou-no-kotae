@@ -35,8 +35,8 @@ android {
         applicationId = "com.taigashinohara.youryounokotae"
         minSdk = 30
         targetSdk = 35
-        versionCode = 26
-        versionName = "0.23.3"
+        versionCode = 28
+        versionName = "0.24.1"
     }
 
     signingConfigs {
@@ -88,6 +88,9 @@ dependencies {
     // Material Components for Android (Views): real M3 components
     // (Navigation Bar, Bottom Sheet, Material buttons).
     implementation("com.google.android.material:material:1.12.0")
+    // Already pulled in by Material; named here because the first-run
+    // pages use it directly.
+    implementation("androidx.viewpager2:viewpager2:1.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
 }

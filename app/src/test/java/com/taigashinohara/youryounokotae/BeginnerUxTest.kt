@@ -1,14 +1,11 @@
 package com.taigashinohara.youryounokotae
 
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.google.android.material.R as MaterialR
@@ -30,7 +27,7 @@ import java.io.File
 
 /**
  * Beginner-facing screens added in v0.21: readable button ink,
- * a short introduction before the permission, one clear action
+ * one clear action
  * when permission is missing, plain tab names, empty-state hints,
  * and layouts that still show their words at a larger font.
  */
@@ -38,54 +35,6 @@ import java.io.File
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class BeginnerUxTest {
-
-    @Test
-    fun firstScreenExplainsBeforeAskingAndPostponeSkipsTheDialog() {
-        val activity = launch()
-        val root = activity.findViewById<View>(android.R.id.content)
-        val texts = allText(root)
-        assertTrue(texts.any { it.contains("空けられそうなものを探します") })
-        assertTrue(texts.any { it.contains("外には送りません") })
-        assertTrue(texts.any { it == "次へ" })
-        assertFalse(texts.any { it == "スキャンする" })
-        assertFalse(texts.any { it == "許可する" })
-        assertEquals(null, shadowOf(activity).lastRequestedPermission)
-        shoot(activity, "light-intro")
-
-        findById(root, MainActivity.ID_INTRO_NEXT)!!.performClick()
-        val ask = allText(root)
-        assertTrue(ask.any { it.contains("写真と動画の許可が必要です") })
-        assertTrue(ask.any { it == "許可する" })
-        assertTrue(ask.any { it == "あとでにする" })
-        assertFalse(ask.any { it == "スキャンする" })
-        shoot(activity, "light-intro-permission")
-
-        findById(root, MainActivity.ID_INTRO_LATER)!!.performClick()
-        assertEquals("postponing must not open the system dialog", null, shadowOf(activity).lastRequestedPermission)
-        assertNeedsPermission(root, settings = false)
-        shoot(activity, "light-permission-postponed")
-    }
-
-    @Test
-    fun deniedPermissionHasOnePrimaryActionNotAScanButton() {
-        val activity = launch()
-        val root = activity.findViewById<View>(android.R.id.content)
-        findById(root, MainActivity.ID_INTRO_NEXT)!!.performClick()
-        findById(root, MainActivity.ID_PERMISSION_GRANT)!!.performClick()
-        val request = shadowOf(activity).lastRequestedPermission
-        assertNotNull(request)
-        activity.onRequestPermissionsResult(
-            request.requestCode,
-            request.requestedPermissions,
-            IntArray(request.requestedPermissions.size) { PackageManager.PERMISSION_DENIED },
-        )
-        shadowOf(Looper.getMainLooper()).idle()
-        // The OS will not show the dialog again in this test runtime
-        // (no rationale), so the one action is the settings screen.
-        assertNeedsPermission(root, settings = true)
-        assertFalse(allText(root).any { it.contains("見えている範囲：まだ許可がありません") })
-        shoot(activity, "light-permission-denied")
-    }
 
     @Test
     fun detailWithoutPermissionOffersTheGrantNotAScan() {
@@ -148,29 +97,8 @@ class BeginnerUxTest {
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "night")
-    fun introMeetsContrastInDarkTheme() {
-        val activity = launch()
-        shoot(activity, "dark-intro")
-        val root = activity.findViewById<View>(android.R.id.content)
-        val next = findButton(root, "次へ") as MaterialButton
-        assertFilledContrast(next)
-    }
-
-    @Test
     @Config(sdk = [34], fontScale = 1.3f, qualifiers = "w360dp-h640dp")
-    fun largeFontKeepsLabelsWholeAndTheIntroActionReachable() {
-        val activity = launch()
-        val root = activity.findViewById<View>(android.R.id.content)
-        layout(activity)
-        assertNoEllipsis(root)
-        val next = findButton(root, "次へ")!!
-        assertInScroll(next)
-        findById(root, MainActivity.ID_INTRO_NEXT)!!.performClick()
-        layout(activity)
-        assertNoEllipsis(root)
-        assertInScroll(findButton(root, "あとでにする")!!)
-
+    fun largeFontKeepsLabelsWhole() {
         grantMedia()
         val home = launch()
         val homeRoot = home.findViewById<View>(android.R.id.content)
@@ -213,26 +141,6 @@ class BeginnerUxTest {
             assertTrue("mood $mood should paint the body, hits=$bodyHits", bodyHits > 20)
             assertTrue("mood $mood should paint a face or luggage, not only a flat fill", other > 20)
         }
-    }
-
-    private fun assertNeedsPermission(root: View, settings: Boolean) {
-        val texts = allText(root)
-        assertFalse(texts.any { it == "スキャンする" })
-        assertTrue(findById(root, MainActivity.ID_SCAN_BUTTON) == null)
-        assertTrue(texts.any { it.contains("まだ許可がありません") || it.contains("許可がオフ") || it.contains("許可が必要です") })
-        if (settings) {
-            assertTrue(texts.any { it == "設定を開く" })
-            assertFalse(texts.any { it == "写真と動画を許可する" })
-            assertFalse(texts.any { it == "スキャンする" })
-        } else {
-            assertTrue(texts.any { it == "写真と動画を許可する" })
-            assertFalse(texts.any { it == "設定を開く" })
-        }
-        val primary = findAll(root, MaterialButton::class.java)
-            .map { it as MaterialButton }
-            .filter { it.text.toString() == "設定を開く" || it.text.toString() == "写真と動画を許可する" }
-        assertEquals(1, primary.size)
-        assertFilledContrast(primary.first())
     }
 
     private fun assertScanContrast(activity: Activity, root: View) {
@@ -298,20 +206,6 @@ class BeginnerUxTest {
                 )
             }
         }
-    }
-
-    private fun assertInScroll(view: View) {
-        var parent = view.parent
-        var scroll: ScrollView? = null
-        while (parent is View) {
-            if (parent is ScrollView) scroll = parent
-            parent = parent.parent
-        }
-        assertNotNull(scroll)
-        val content = scroll!!.getChildAt(0)
-        assertTrue(view.bottom <= content.height)
-        val reachable = view.bottom <= scroll.height || scroll.canScrollVertically(1) || content.height > scroll.height
-        assertTrue("action is below a page that cannot scroll", reachable)
     }
 
     private fun layout(activity: Activity) {

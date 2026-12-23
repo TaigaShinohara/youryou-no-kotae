@@ -42,6 +42,17 @@ class CharacterView(context: Context) : View(context) {
             invalidate()
         }
 
+    /**
+     * How much of the heavy pile has landed, 0 (none) to 1 (all
+     * three). Only the first onboarding page moves it, to show
+     * luggage building up; at the default the drawing is unchanged.
+     */
+    var pile: Float = 1f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
@@ -212,9 +223,16 @@ class CharacterView(context: Context) : View(context) {
         val luggageX = cx + bodyR * wide + h * 0.03f
         when (mood) {
             CharacterMood.HEAVY -> {
-                drawSuitcase(canvas, luggageX, groundY - boxSize, boxSize)
-                drawSuitcase(canvas, luggageX, groundY - boxSize * 1.96f, boxSize)
-                drawSuitcase(canvas, luggageX + boxSize * 0.08f, groundY - boxSize * 2.92f, boxSize)
+                for (i in 0 until 3) {
+                    val landed = (pile * 3f - i).coerceIn(0f, 1f)
+                    if (landed == 0f) continue
+                    drawSuitcase(
+                        canvas,
+                        luggageX + if (i == 2) boxSize * 0.08f else 0f,
+                        groundY - boxSize * (1f + 0.96f * i) - (1f - landed) * h * 0.2f,
+                        boxSize,
+                    )
+                }
                 // Sweat drop: this much luggage is an effort.
                 auxPaint.color = primaryColor
                 canvas.drawCircle(cx + headR * 1.35f, headCy - headR * 0.55f, headR * 0.14f, auxPaint)

@@ -53,8 +53,7 @@ class DesignScreensTest {
     fun narrowWithLargeText() = walk("narrow")
 
     private fun walk(prefix: String) {
-        val intro = launch()
-        check(intro, content(intro), "$prefix-01-intro")
+        walkIntro(prefix)
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
             android.Manifest.permission.READ_MEDIA_IMAGES,
             android.Manifest.permission.READ_MEDIA_VIDEO,
@@ -132,6 +131,42 @@ class DesignScreensTest {
         check(activity, box, "$prefix-14-storage")
     }
 
+    /** Every first-run page, with its motion finished. */
+    private fun walkIntro(prefix: String) {
+        val activity = launch()
+        val root = content(activity)
+        fun page(name: String) {
+            repeat(3) {
+                layout(activity, root)
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500))
+            }
+            check(activity, root, "$prefix-intro-$name")
+        }
+        fun next(id: Int = MainActivity.ID_INTRO_NEXT) = byId(root, id)!!.performClick()
+        page("01-hook"); next()
+        page("02-choice"); next(MainActivity.ID_INTRO_CHOICE_FEAR)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        check(activity, root, "$prefix-intro-02-praise", idle = false)
+        for (name in listOf(
+            "03-match", "04-identity", "05-restore", "06-omakase",
+            "07-scan", "08-look", "09-trash",
+        )) {
+            page(name); next()
+        }
+        page("10-try"); next(MainActivity.ID_INTRO_TRY)
+        for (name in listOf("11-result", "12-future")) {
+            page(name); next()
+        }
+        page("13-permission")
+        assertNotNull(byId(root, MainActivity.ID_PERMISSION_GRANT))
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+            android.Manifest.permission.READ_MEDIA_IMAGES,
+        )
+        next(MainActivity.ID_PERMISSION_GRANT)
+        page("14-start")
+        assertNotNull(byId(root, MainActivity.ID_SCAN_BUTTON))
+    }
+
     private fun checkSheet(activity: Activity, name: String) {
         shadowOf(Looper.getMainLooper()).idle()
         val sheet = ShadowDialog.getLatestDialog()
@@ -146,6 +181,7 @@ class DesignScreensTest {
         for (view in all(root)) {
             if (view !is TextView || !view.isShown && view.visibility != View.VISIBLE) continue
             if (view.width == 0 || view.text.isEmpty()) continue
+            if (onAnotherPage(view)) continue
             val at = IntArray(2)
             offset(view, root, at)
             assertTrue(
@@ -171,6 +207,11 @@ class DesignScreensTest {
             assertTrue("$name: 「${view.text}」 contrast $ratio", ratio >= 4.5)
         }
     }
+
+    /** The pager may keep the neighbouring page ready beside the screen. */
+    private fun onAnotherPage(view: View): Boolean =
+        generateSequence(view) { it.parent as? View }
+            .any { it.parent?.parent is androidx.viewpager2.widget.ViewPager2 && it.left != 0 }
 
     /** Typeface objects of one font file need not be equal, but the
      *  width of a Latin line tells this font from the system's. */
