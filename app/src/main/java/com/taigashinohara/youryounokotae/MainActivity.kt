@@ -33,12 +33,14 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.R as MaterialR
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.checkbox.MaterialCheckBox
@@ -452,6 +454,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backToParent)
 
         // A column, not a stack: the bar, the page, and the tabs each
         // take their own height. A fixed 64dp bar clipped a large
@@ -1240,7 +1243,7 @@ class MainActivity : AppCompatActivity() {
             id = ID_SCAN_GLOW
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(colorOf(MaterialR.attr.colorSurface))
+                setColor(resColor(R.color.scan_glow))
             }
             alpha = 0.4f
         }
@@ -1527,7 +1530,7 @@ class MainActivity : AppCompatActivity() {
         if (items.isEmpty()) return
         escapeItems = items
         escapeOnDone = onDone
-        val dialog = BottomSheetDialog(this)
+        val dialog = bottomSheet()
         escapeDialog = dialog
         dialog.setContentView(buildEscapeContent(items))
         dialog.setOnDismissListener {
@@ -1587,7 +1590,7 @@ class MainActivity : AppCompatActivity() {
                     id = ID_ESCAPE_PICK_BUTTON
                     setOnClickListener { launchEscapeTreePicker() }
                 }
-                box.addView(pick, matchWrap())
+                box.addView(pick, matchWrap().apply { topMargin = dp(12) })
             }
             is EscapeDestState.Unavailable -> {
                 // The destination was picked once but cannot be
@@ -2423,7 +2426,7 @@ class MainActivity : AppCompatActivity() {
                 meta.joinToString("　"),
                 R.style.TextAppearance_Youryou_BodyMediumVariant,
             ).apply {
-                maxLines = 1
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }
         )
@@ -2921,8 +2924,14 @@ class MainActivity : AppCompatActivity() {
             c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
         )
         if (meta.isEmpty()) return null
-        return noteText(meta).apply {
+        // Word joiners keep the date in one piece: when it does not fit
+        // beside the folder it moves down whole.
+        val unbroken = meta.split(" · ").joinToString(" · ") { part ->
+            if (part == meta.substringAfterLast(" · ")) part.toList().joinToString("\u2060") else part
+        }
+        return noteText(unbroken).apply {
             id = ID_CARD_META
+            contentDescription = meta
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -3149,7 +3158,7 @@ class MainActivity : AppCompatActivity() {
     private fun showOmakaseSheet() {
         val targets = CandidateLogic.omakaseTargets(allCandidates, keptUris())
         if (targets.isEmpty()) return
-        val dialog = BottomSheetDialog(this)
+        val dialog = bottomSheet()
         omakaseDialog = dialog
         dialog.setContentView(buildOmakaseContent(targets))
         dialog.setOnDismissListener { if (omakaseDialog === dialog) omakaseDialog = null }
@@ -3316,7 +3325,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun presentConfirmSheet(items: List<Candidate>) {
-        val dialog = BottomSheetDialog(this)
+        val dialog = bottomSheet()
         confirmDialog = dialog
         dialog.setContentView(buildConfirmContent(items))
         dialog.setOnDismissListener { if (confirmDialog === dialog) confirmDialog = null }
@@ -3405,11 +3414,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPreview(c: Candidate, isKept: Boolean, onChanged: () -> Unit) {
-        val dialog = BottomSheetDialog(this)
+        val dialog = bottomSheet()
         previewDialog = dialog
         dialog.setContentView(buildPreviewContent(c, isKept, onChanged))
         dialog.setOnDismissListener { if (previewDialog === dialog) previewDialog = null }
         dialog.show()
+    }
+
+    /** Sheets open at full height: half open, their last button would
+     *  sit against the gesture bar. */
+    private fun bottomSheet(): BottomSheetDialog = BottomSheetDialog(this).apply {
+        behavior.skipCollapsed = true
+        behavior.state = BottomSheetBehavior.STATE_EXPANDED
     }
 
     /** Drag handle (M3 modal bottom sheet affordance), shared by sheets. */
@@ -3536,6 +3552,15 @@ class MainActivity : AppCompatActivity() {
         addView(body)
     }
 
+    private var goBack: (() -> Unit)? = null
+
+    /** On an inner list the system back does what its arrow does. */
+    private val backToParent = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            goBack?.invoke()
+        }
+    }
+
     /** What this screen is called, and — on an inner list — the way back. */
     private fun setTopBar(title: String, tinted: Boolean = false, onBack: (() -> Unit)? = null) {
         val isAppName = title == getString(R.string.app_name)
@@ -3549,6 +3574,8 @@ class MainActivity : AppCompatActivity() {
         topBox.setBackgroundColor(
             colorOf(if (tinted) MaterialR.attr.colorPrimaryContainer else MaterialR.attr.colorSurface)
         )
+        goBack = onBack
+        backToParent.isEnabled = onBack != null
         if (onBack == null) {
             toolbar.navigationIcon = null
             return

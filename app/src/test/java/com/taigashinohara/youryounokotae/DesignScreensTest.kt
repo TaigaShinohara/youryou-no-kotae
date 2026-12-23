@@ -115,6 +115,11 @@ class DesignScreensTest {
         byDescription(root, "残したもの")!!.performClick()
         check(activity, root, "$prefix-13-kept")
 
+        // The system back leaves an inner list for the candidates, not the app.
+        (activity as MainActivity).onBackPressedDispatcher.onBackPressed()
+        assertNotNull(byId(root, MainActivity.ID_RESCAN_BUTTON))
+        assertTrue(!activity.isFinishing)
+
         // The figure needs real storage numbers, which the JVM has none of.
         val box = android.widget.LinearLayout(activity).apply {
             orientation = android.widget.LinearLayout.VERTICAL

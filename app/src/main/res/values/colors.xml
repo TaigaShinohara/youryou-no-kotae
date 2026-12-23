@@ -51,4 +51,5 @@
     <color name="character_line">#0B3B3D</color>
     <color name="character_cheek">#F59C8C</color>
     <color name="character_ground">#A3DADA</color>
+    <color name="scan_glow">#FFFFFF</color>
 </resources>

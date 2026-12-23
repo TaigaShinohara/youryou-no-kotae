@@ -12,7 +12,7 @@
     <string name="intro_next">次へ</string>
     <string name="intro_character">説明：空けられそうなものを見つける手伝いをします。まだ中は見ていません</string>
 
-    <string name="intro_permission_line">写真と動画を、見てもいいですか</string>
+    <string name="intro_permission_line">写真と動画を、\n見てもいいですか</string>
     <string name="intro_permission_body">探すには、写真と動画の許可が必要です。見るだけです。\n今は見送ることもできます。許可は、あとから設定で変えられます。</string>
     <string name="intro_allow">許可する</string>
     <string name="intro_later">あとでにする</string>
