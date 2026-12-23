@@ -35,8 +35,8 @@ android {
         applicationId = "com.taigashinohara.youryounokotae"
         minSdk = 30
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.23.1"
+        versionCode = 25
+        versionName = "0.23.2"
     }
 
     signingConfigs {
