@@ -52,4 +52,7 @@
     <color name="character_cheek">#F59C8C</color>
     <color name="character_ground">#A3DADA</color>
     <color name="scan_glow">#FFFFFF</color>
+
+    <!-- アプリのアイコンの地。暗いテーマでも変えない。 -->
+    <color name="launcher_background">#C5EEEE</color>
 </resources>

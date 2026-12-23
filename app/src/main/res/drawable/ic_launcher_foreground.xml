@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 容量の輪とキャラの顔。緑は使用中、黄は空けられる分、白は空き。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M34.08,37.29A26,26 0 0 1 54.00,28.00"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="9" />
+    <path
+        android:pathData="M32.70,68.91A26,26 0 0 1 34.08,37.29"
+        android:strokeColor="#F6C445"
+        android:strokeWidth="9" />
+    <path
+        android:pathData="M54.00,28.00A26,26 0 1 1 32.70,68.91"
+        android:strokeColor="#00595E"
+        android:strokeWidth="9" />
+    <path
+        android:fillColor="#F59C8C"
+        android:pathData="M39.50,59a3,3 0 1,0 6.00,0a3,3 0 1,0 -6.00,0z" />
+    <path
+        android:fillColor="#0B3B3D"
+        android:pathData="M43.10,51.5a2.9,2.9 0 1,0 5.80,0a2.9,2.9 0 1,0 -5.80,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44.09,50.63a1.04,1.04 0 1,0 2.08,0a1.04,1.04 0 1,0 -2.08,0z" />
+    <path
+        android:fillColor="#F59C8C"
+        android:pathData="M62.50,59a3,3 0 1,0 6.00,0a3,3 0 1,0 -6.00,0z" />
+    <path
+        android:fillColor="#0B3B3D"
+        android:pathData="M59.10,51.5a2.9,2.9 0 1,0 5.80,0a2.9,2.9 0 1,0 -5.80,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60.09,50.63a1.04,1.04 0 1,0 2.08,0a1.04,1.04 0 1,0 -2.08,0z" />
+    <path
+        android:pathData="M48.40,58.5C50.53,64.22 57.47,64.22 59.60,58.5"
+        android:strokeColor="#0B3B3D"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.6" />
+</vector>
