@@ -397,7 +397,7 @@ class OnboardingView(
             ).map { (mood, size) -> character(mood) to size }
             val art = LinearLayout(host).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                steps.forEach { (view, size) -> 
+                steps.forEach { (view, size) ->
                     // Wide enough for the shadow under each of them.
                     val wide = if (view.mood == CharacterMood.LIGHT) 1.33f else 1.09f
                     addView(view, LayoutParams((pic(size) * wide).toInt(), pic(size)))
