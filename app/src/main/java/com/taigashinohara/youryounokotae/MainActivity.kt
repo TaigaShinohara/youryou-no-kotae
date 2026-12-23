@@ -2404,13 +2404,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         inner.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)))
-        // Name (one line) over the facts (one line): size when it
+        // Name over the facts: size when it
         // could be read, and how long the app has slept — the
         // reason it is here.
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(
             styledText(app.label, R.style.TextAppearance_Youryou_TitleMedium).apply {
-                maxLines = 1
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }
         )
@@ -2423,10 +2423,11 @@ class MainActivity : AppCompatActivity() {
         if (app.lastUsedMs > 0L) meta += UnusedAppLogic.lastUsedText(app.lastUsedMs, nowMs)
         texts.addView(
             styledText(
-                meta.joinToString("　"),
+                // Large text has no room for both facts on one line.
+                meta.joinToString(if (resources.configuration.fontScale >= 1.2f) "\n" else "　"),
                 R.style.TextAppearance_Youryou_BodyMediumVariant,
             ).apply {
-                maxLines = 2
+                maxLines = 3
                 ellipsize = TextUtils.TruncateAt.END
             }
         )
@@ -2821,7 +2822,7 @@ class MainActivity : AppCompatActivity() {
         )
         panel.addView(amountBar(trashBytes, amountScale, MaterialR.attr.colorTertiary))
         panel.addView(
-            noteText("このアプリでゴミ箱へ移した量　${CandidateLogic.formatSize(trashedTotalBytes)}")
+            noteText(keepUnits("このアプリでゴミ箱へ移した量　${CandidateLogic.formatSize(trashedTotalBytes)}"))
         )
         panel.addView(amountBar(trashedTotalBytes, amountScale))
         val nothingYet = !trashUnreadable && trashed.isEmpty() && trashedTotalBytes == 0L
@@ -2924,15 +2925,15 @@ class MainActivity : AppCompatActivity() {
             c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
         )
         if (meta.isEmpty()) return null
-        // Word joiners keep the date in one piece: when it does not fit
-        // beside the folder it moves down whole.
-        val unbroken = meta.split(" · ").joinToString(" · ") { part ->
-            if (part == meta.substringAfterLast(" · ")) part.toList().joinToString("\u2060") else part
-        }
+        // Word joiners let the line break only before the date or before
+        // its 「（10か月前）」, never inside either.
+        val date = meta.substringAfterLast(" · ")
+        val unbroken = meta.removeSuffix(date).replace(" · ", "\u00A0· ") + date.split(Regex("(?=（)"))
+            .joinToString("") { it.toList().joinToString("\u2060") }
         return noteText(unbroken).apply {
             id = ID_CARD_META
             contentDescription = meta
-            maxLines = 2
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
         }
     }
@@ -3083,7 +3084,7 @@ class MainActivity : AppCompatActivity() {
     fun buildOmakaseContent(targets: List<Candidate>): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(24))
+            setPadding(dp(24), dp(8), dp(24), 0)
         }
         col.addView(sheetHandle())
         val total = targets.sumOf { it.sizeBytes }
@@ -3139,20 +3140,30 @@ class MainActivity : AppCompatActivity() {
         }
         col.addView(toggle, wrapWrap())
         col.addView(namesBox, matchWrap())
+        // The actions stay in view below the list, however large the text.
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), 0, dp(24), dp(24))
+        }
         // One short line so the OS dialog never feels sudden (v0.7):
         // after [空ける], Android's own confirmation screen appears.
-        col.addView(noteText("このあと Android の確認画面が出ます"), matchWrap().apply { bottomMargin = dp(8) })
+        actions.addView(noteText("このあと Android の確認画面が出ます"), matchWrap().apply { bottomMargin = dp(8) })
         val go = filledButton("空ける")
         go.setOnClickListener {
             omakaseDialog?.dismiss()
             launchOmakase(targets)
         }
-        col.addView(go, matchWrap())
+        actions.addView(go, matchWrap())
         val cancel = textButton("やめておく").apply {
             setOnClickListener { omakaseDialog?.dismiss() }
         }
-        col.addView(cancel, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
-        return ScrollView(this).apply { addView(col) }
+        actions.addView(cancel, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val scroll = ScrollView(this).apply { addView(col) }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(actions, matchWrap())
+        }
     }
 
     private fun showOmakaseSheet() {
@@ -3703,7 +3714,7 @@ class MainActivity : AppCompatActivity() {
     // contrast on a primary fill (about 2.7:1 light, 1.3:1 dark).
     private fun filledButton(label: String, hero: Boolean = false): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonStyle).apply {
-            text = label
+            text = keepUnits(label)
             minimumHeight = dp(if (hero) 64 else 60)
             shape()
             isSingleLine = false
@@ -3796,6 +3807,10 @@ class MainActivity : AppCompatActivity() {
         }
 
     /** Supporting facts, one step below [bodyText]. */
+    /** A size never breaks between its number and its unit. */
+    private fun keepUnits(s: String): String =
+        s.replace(Regex("(\\d) (KB|MB|GB)"), "$1\u00A0$2")
+
     private fun noteText(s: String): TextView =
         styledText(s, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
             setPadding(0, dp(2), 0, dp(2))
