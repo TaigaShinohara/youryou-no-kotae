@@ -118,11 +118,12 @@ object StorageLogic {
 
 /**
  * The Now screen's storage figure: one rounded horizontal bar over
- * the whole device storage. From the left, the used part (primary);
+ * the whole device storage. From the left, the used part (secondary:
+ * it is data, not a button);
  * the slice of it that omakase could free sits at the used part's
  * right edge in tertiary, so it reads as "this much of what is stored
  * can become free"; the rest is free space (surfaceVariant track).
- * Colors are M3 roles only — dark theme and Dynamic Color follow.
+ * Colors are theme roles, so the dark theme follows.
  */
 class StorageBarView(context: Context) : View(context) {
 
@@ -139,7 +140,7 @@ class StorageBarView(context: Context) : View(context) {
     private var lastH = 0f
     private var colorsResolved = false
     private var surfaceVariantColor = 0
-    private var primaryColor = 0
+    private var usedColor = 0
     private var tertiaryColor = 0
     private var onTertiaryColor = 0
     private var surfaceColor = 0
@@ -149,7 +150,7 @@ class StorageBarView(context: Context) : View(context) {
     private fun ensureColors() {
         if (colorsResolved) return
         surfaceVariantColor = role(MaterialR.attr.colorSurfaceVariant)
-        primaryColor = role(MaterialR.attr.colorPrimary)
+        usedColor = role(MaterialR.attr.colorSecondary)
         tertiaryColor = role(MaterialR.attr.colorTertiary)
         onTertiaryColor = role(MaterialR.attr.colorOnTertiary)
         surfaceColor = role(MaterialR.attr.colorSurface)
@@ -186,7 +187,7 @@ class StorageBarView(context: Context) : View(context) {
         paint.color = surfaceVariantColor
         canvas.drawRect(0f, 0f, w, h, paint)
         val usedRight = (w * s.usedRatio).toFloat()
-        paint.color = primaryColor
+        paint.color = usedColor
         canvas.drawRect(0f, 0f, usedRight, h, paint)
         if (s.freeableRatio > 0.0) {
             val freeableLeft = (w * (s.usedRatio - s.freeableRatio)).toFloat()
@@ -194,13 +195,9 @@ class StorageBarView(context: Context) : View(context) {
             canvas.drawRect(freeableLeft, 0f, usedRight, h, paint)
             // Shape cues (v0.14, meaningful audit M1): the freeable
             // slice must not be told apart from the used part by hue
-            // alone — in the seed scheme primary and tertiary sit at
-            // nearly equal luminance (measured 1.01:1), and under
-            // Dynamic Color the hue is the wallpaper's choice anyway.
-            // Diagonal stripes in onTertiary pattern the slice, and
-            // a surface-colored gap line cuts its left boundary, so
-            // the distinction survives any palette and any color
-            // vision. The caption and the content description keep
+            // alone: diagonal stripes in onTertiary pattern the slice,
+            // and a surface-colored gap line cuts its left boundary, so
+            // the distinction survives any color vision. The caption and the content description keep
             // naming the same fact in words.
             canvas.save()
             canvas.clipRect(freeableLeft, 0f, usedRight, h)
@@ -242,8 +239,7 @@ class ProportionBarView(context: Context) : View(context) {
             invalidate()
         }
 
-    /** M3 color attribute for the fill; resolved at draw time so the
-     *  theme and Dynamic Color apply. */
+    /** Theme color attribute for the fill, resolved at draw time. */
     var fillAttr: Int = MaterialR.attr.colorSecondary
         set(value) {
             if (field != value) {

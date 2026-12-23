@@ -222,10 +222,10 @@ class CandidateLogicTest {
     @Test
     fun keptCardChipSaysKeptNotOmakaseTarget() {
         val installer = cand("app.apk", 50, BackupStatus.UNKNOWN, CandidateCategory.INSTALLER)
-        assertEquals("A・おまかせ対象", CandidateLogic.tierChipText(installer, isKept = false))
+        assertEquals("おまかせできる", CandidateLogic.tierChipText(installer, isKept = false))
         assertEquals("残した", CandidateLogic.tierChipText(installer, isKept = true))
         val video = cand("v.mp4", 20, BackupStatus.UNKNOWN)
-        assertEquals("B・1件ずつ確認", CandidateLogic.tierChipText(video, isKept = false))
+        assertEquals("1件ずつ確かめる", CandidateLogic.tierChipText(video, isKept = false))
         assertEquals("残した", CandidateLogic.tierChipText(video, isKept = true))
     }
 
@@ -385,7 +385,7 @@ class CandidateLogicTest {
         assertEquals("残した", CandidateLogic.stageChipText(original, isKept = true))
         // Non-originals read their stage label, unchanged.
         val plain = cand("d2.jpg", 1, BackupStatus.UNKNOWN, CandidateCategory.DUPLICATE)
-        assertEquals("B・1件ずつ確認", CandidateLogic.stageChipText(plain, isKept = false))
+        assertEquals("1件ずつ確かめる", CandidateLogic.stageChipText(plain, isKept = false))
     }
 
     // ---- v0.14 (meaningful audit L6): the status chip's SPOKEN name.
@@ -399,9 +399,9 @@ class CandidateLogicTest {
         assertEquals("役割：原本（残す側）", CandidateLogic.statusChipDescription(original, isKept = false))
         assertEquals("状態：残した", CandidateLogic.statusChipDescription(original, isKept = true))
         val plain = cand("v.mp4", 1, BackupStatus.UNKNOWN)
-        assertEquals("段階：B・1件ずつ確認", CandidateLogic.statusChipDescription(plain, isKept = false))
+        assertEquals("段階：1件ずつ確かめる", CandidateLogic.statusChipDescription(plain, isKept = false))
         val installer = cand("app.apk", 1, BackupStatus.UNKNOWN, CandidateCategory.INSTALLER)
-        assertEquals("段階：A・おまかせ対象", CandidateLogic.statusChipDescription(installer, isKept = false))
+        assertEquals("段階：おまかせできる", CandidateLogic.statusChipDescription(installer, isKept = false))
     }
 
     // ---- v0.14 (meaningful audit L3): verified duplicates stop

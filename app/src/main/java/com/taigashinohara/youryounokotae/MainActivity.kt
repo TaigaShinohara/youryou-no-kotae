@@ -7,7 +7,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +17,10 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.TextAppearanceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -23,21 +28,20 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatCheckBox
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.checkbox.MaterialCheckBox
-import com.google.android.material.chip.Chip
-import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -215,6 +219,13 @@ import com.google.android.material.appbar.MaterialToolbar
  * escaping is never a side door into the trash, and nothing
  * here deletes an original, ever.
  *
+ * v0.22 (the user's choice of 「荷ほどき」, 2026-12-23; fix record
+ * docs/FIX_v0.22.md, policy design/DESIGN_A_M3.md): one look for
+ * every screen. Yellow is what can be freed, green is what can be
+ * pressed; a filled tile can be left to omakase, an outlined one is
+ * looked at one by one. This replaces the wallpaper colors, the
+ * per-category hues, the chips and the raised cards described above.
+ *
  * v0.16 (user's device report + instruction, 2026-12-08; fix
  * record docs/FIX_v0.16.md): two changes. (1) THE CRASH: opening
  * the 古いダウンロード category — 62,702 items on the user's
@@ -279,7 +290,7 @@ class MainActivity : AppCompatActivity() {
         const val ID_WIDE_GRANT_BUTTON = 1016
         const val ID_TRASH_THUMB = 1017
         const val ID_CHARACTER = 1018
-        const val ID_CATEGORY_DOT = 1019
+        const val ID_CATEGORY_TILE = 1019
         const val ID_CATEGORY_LIST = 1020
         const val ID_SCAN_STAGE = 1021
         const val ID_SCAN_COUNTS = 1022
@@ -300,11 +311,12 @@ class MainActivity : AppCompatActivity() {
         const val ID_CONFIRM_SUMMARY = 1037
         const val ID_CLEAR_SELECTION_BUTTON = 1038
         const val ID_RESTORE_URGENT_BUTTON = 1039
-        const val ID_STAGE_SUMMARY = 1040
+        const val ID_CHECK_SECTION = 1040
         const val ID_ALL_APPS_ROW = 1041
         const val ID_INTRO_NEXT = 1042
         const val ID_PERMISSION_GRANT = 1043
         const val ID_INTRO_LATER = 1044
+        const val ID_CARD_PICK = 1045
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -321,6 +333,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var contentBox: FrameLayout
     private lateinit var navBar: NavigationBarView
+    private lateinit var topBox: FrameLayout
+    private lateinit var toolbar: MaterialToolbar
     private var allCandidates: List<Candidate> = emptyList()
     /** True once a scan (or a post-action reload) has actually loaded
      *  candidates in this session (v0.10). Before that, Detail shows
@@ -433,16 +447,10 @@ class MainActivity : AppCompatActivity() {
     private val selectableItemBackgroundRes by lazy {
         TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
     }
-    private val selectableItemBackgroundBorderlessRes by lazy {
-        TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, it, true) }.resourceId
-    }
 
     // ---- lifecycle -------------------------------------------------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Material You: wallpaper-based dynamic color on API 31+; below that
-        // (or when unavailable) the seed-based roles in colors.xml apply.
-        try { DynamicColors.applyToActivityIfAvailable(this) } catch (e: Exception) { /* fallback theme */ }
         super.onCreate(savedInstanceState)
 
         // A column, not a stack: the bar, the page, and the tabs each
@@ -454,32 +462,17 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(colorOf(MaterialR.attr.colorSurface))
         }
 
-        val toolbar = MaterialToolbar(this).apply {
-            title = "容量のこたえ"
-            setTitleTextAppearance(this@MainActivity, R.style.TextAppearance_Youryou_TitleLarge)
-            // v0.14 (meaningful audit H1/L7): the bar used to be a
-            // full primary band — on every screen the strongest
-            // constant color in the app, competing with each
-            // screen's own hero (on Now, with the scan button the
-            // user made the first hero). It is a quiet surface bar
-            // now, the M3 standard top-app-bar treatment: surface
-            // face, onSurface title, the same 24dp rounded bottom
-            // corners kept as the brand's shape signature. All
-            // colors via roles, so dark theme and dynamic color
-            // follow automatically. Recorded as an art-direction
-            // revision in design/DESIGN_A_M3.md.
-            setTitleTextColor(colorOf(MaterialR.attr.colorOnSurface))
-            background = GradientDrawable().apply {
-                setColor(colorOf(MaterialR.attr.colorSurface))
-                cornerRadii = floatArrayOf(
-                    0f, 0f, 0f, 0f,
-                    dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(), dp(24).toFloat(),
-                )
-            }
-            minimumHeight = dp(64)
+        // The bar and the status-bar strip above it are one surface, so
+        // the tinted front screens run up to the top edge.
+        toolbar = MaterialToolbar(this).apply {
+            minimumHeight = dp(56)
+            background = null
+            setContentInsetsRelative(dp(20), dp(20))
+            contentInsetStartWithNavigation = dp(56)
         }
+        topBox = FrameLayout(this).apply { addView(toolbar) }
         root.addView(
-            toolbar,
+            topBox,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
@@ -497,6 +490,22 @@ class MainActivity : AppCompatActivity() {
             labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
             isItemActiveIndicatorEnabled = true
             minimumHeight = dp(80)
+            background = LayerDrawable(
+                arrayOf(
+                    ColorDrawable(colorOf(MaterialR.attr.colorOutlineVariant)),
+                    ColorDrawable(colorOf(MaterialR.attr.colorSurface)),
+                )
+            ).apply { setLayerInsetTop(1, dp(1)) }
+            elevation = 0f
+            val ink = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(
+                    colorOf(MaterialR.attr.colorPrimary),
+                    colorOf(MaterialR.attr.colorOnSurfaceVariant),
+                ),
+            )
+            itemIconTintList = ink
+            itemTextColor = ink
             // Plain names: where you start, the things you might free,
             // and what is sitting in the trash.
             menu.add(0, ID_NAV_NOW, 0, getString(R.string.nav_home)).setIcon(R.drawable.ic_nav_today)
@@ -522,9 +531,9 @@ class MainActivity : AppCompatActivity() {
         )
 
         // Edge-to-edge: keep content clear of the status bar / nav bar.
-        root.setOnApplyWindowInsetsListener { v, insets ->
+        root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars())
-            v.setPadding(0, bars.top, 0, 0)
+            topBox.setPadding(0, bars.top, 0, 0)
             navBar.setPadding(0, 0, 0, bars.bottom)
             insets
         }
@@ -812,12 +821,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showIntroPurpose() {
-        val col = column()
-        val character = characterView(CharacterMood.NORMAL, getString(R.string.intro_line)).apply {
+        setTopBar(getString(R.string.app_name), tinted = true)
+        val line = getString(R.string.intro_line)
+        val character = characterView(CharacterMood.NORMAL, line).apply {
             contentDescription = getString(R.string.intro_character)
         }
-        col.addView(character, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)))
-        col.addView(centeredLine(getString(R.string.intro_line)))
+        val col = column()
         col.addView(bodyText(getString(R.string.intro_body)))
         val next = filledButton(getString(R.string.intro_next), hero = true).apply {
             id = ID_INTRO_NEXT
@@ -826,19 +835,19 @@ class MainActivity : AppCompatActivity() {
                 showIntroPermission()
             }
         }
-        col.addView(next, matchWrap())
-        setContent(col)
+        col.addView(next, matchWrap().apply { topMargin = dp(16) })
+        setContent(page(frontPanel(line, character), col))
         front = Front.INTRO
         navBar.visibility = View.GONE
     }
 
     private fun showIntroPermission() {
-        val col = column()
-        val character = characterView(CharacterMood.NORMAL, getString(R.string.intro_permission_line)).apply {
+        setTopBar(getString(R.string.app_name), tinted = true)
+        val line = getString(R.string.intro_permission_line)
+        val character = characterView(CharacterMood.NORMAL, line).apply {
             contentDescription = getString(R.string.intro_permission_character)
         }
-        col.addView(character, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)))
-        col.addView(centeredLine(getString(R.string.intro_permission_line)))
+        val col = column()
         col.addView(bodyText(getString(R.string.intro_permission_body)))
         val allow = filledButton(getString(R.string.intro_allow), hero = true).apply {
             id = ID_PERMISSION_GRANT
@@ -847,7 +856,7 @@ class MainActivity : AppCompatActivity() {
                 requestMediaPermission()
             }
         }
-        col.addView(allow, matchWrap())
+        col.addView(allow, matchWrap().apply { topMargin = dp(16) })
         val later = textButton(getString(R.string.intro_later)).apply {
             id = ID_INTRO_LATER
             setOnClickListener {
@@ -856,7 +865,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         col.addView(later, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
-        setContent(col)
+        setContent(page(frontPanel(line, character), col))
         front = Front.INTRO
         navBar.visibility = View.GONE
     }
@@ -872,19 +881,18 @@ class MainActivity : AppCompatActivity() {
     private fun showNeedsPermission() {
         navBar.visibility = View.VISIBLE
         syncNav(ID_NAV_NOW)
-        val col = column()
+        setTopBar(getString(R.string.app_name), tinted = true)
         val permanent = isPermanentlyDenied()
         val line = getString(R.string.needs_permission_line)
         val character = characterView(CharacterMood.NORMAL, line).apply {
             contentDescription = getString(R.string.needs_permission_character)
         }
-        col.addView(character, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)))
-        col.addView(centeredLine(line))
+        val col = column()
         col.addView(bodyText(getString(
             if (permanent) R.string.needs_permission_settings_body else R.string.needs_permission_body,
         )))
-        col.addView(permissionPrimaryButton(), matchWrap())
-        setContent(col)
+        col.addView(permissionPrimaryButton(), matchWrap().apply { topMargin = dp(16) })
+        setContent(page(frontPanel(line, character), col))
         front = Front.NEEDS_PERMISSION
     }
 
@@ -893,12 +901,13 @@ class MainActivity : AppCompatActivity() {
     private fun showDetailNeedsPermission() {
         navBar.visibility = View.VISIBLE
         syncNav(ID_NAV_DETAIL)
+        setTopBar(getString(R.string.nav_candidates))
         val col = column()
         val permanent = isPermanentlyDenied()
         col.addView(bodyText(getString(
             if (permanent) R.string.detail_needs_settings else R.string.detail_needs_permission,
         )))
-        col.addView(permissionPrimaryButton(), matchWrap())
+        col.addView(permissionPrimaryButton(), matchWrap().apply { topMargin = dp(16) })
         setContent(col)
         front = Front.DETAIL_NEEDS_PERMISSION
     }
@@ -916,11 +925,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    private fun centeredLine(text: String): TextView =
-        styledText(text, R.style.TextAppearance_Youryou_TitleMedium).apply {
+    /** The one large line of a front screen. */
+    private fun frontLine(text: String): TextView =
+        styledText(text, R.style.TextAppearance_Youryou_HeadlineLarge).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(8))
+            setPadding(0, dp(12), 0, dp(4))
         }
+
+    /** The tinted face shared by home, the introduction and scanning:
+     *  one line, and the companion standing under it. */
+    private fun frontPanel(line: String, character: CharacterView): LinearLayout {
+        val panel = tintPanel()
+        panel.addView(frontLine(line), matchWrap())
+        panel.addView(
+            character,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, characterHeight()),
+        )
+        return panel
+    }
+
+    /** Smaller on a short screen, so the button below stays in reach. */
+    private fun characterHeight(): Int =
+        dp(if (resources.configuration.screenHeightDp >= 700) 200 else 140)
 
     /** Denied, and the OS no longer offers the dialog: asked before,
      *  not granted, and no rationale shown (the user ticked 「今後は確認しない」
@@ -1199,27 +1225,28 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showScanning() {
         lastScanStage = null
-        val col = column()
-        // The companion on its glow: the glow is a soft oval of
-        // primaryContainer behind the character, pulsing slowly
-        // (1.6s — the flowing-light "listening" rhythm) while the
-        // scan works. It is a signal, not wallpaper: it exists
-        // only on this screen, only while scanning.
+        setTopBar(getString(R.string.app_name), tinted = true)
+        // Same face as home, so the scan reads as the same place at
+        // work: the line names what is being looked at right now.
+        val panel = tintPanel()
+        val stageLabel = frontLine(ScanProgressLogic.stageLabel(ScanStage.IMAGES)).apply {
+            id = ID_SCAN_STAGE
+        }
+        scanStageView = stageLabel
+        panel.addView(stageLabel, matchWrap())
         val stage = FrameLayout(this)
+        val height = characterHeight()
         val glow = View(this).apply {
             id = ID_SCAN_GLOW
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(colorOf(MaterialR.attr.colorPrimaryContainer))
+                setColor(colorOf(MaterialR.attr.colorSurface))
             }
             alpha = 0.4f
         }
         stage.addView(
             glow,
-            FrameLayout.LayoutParams(dp(168), dp(168)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-                topMargin = dp(28)
-            },
+            FrameLayout.LayoutParams(height, height).apply { gravity = Gravity.CENTER },
         )
         val character = characterView(CharacterMood.NORMAL, "探しています").apply {
             contentDescription = "スキャン中：探しています"
@@ -1227,47 +1254,35 @@ class MainActivity : AppCompatActivity() {
         scanCharacter = character
         stage.addView(
             character,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(168),
-            ).apply { topMargin = dp(12) },
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height),
         )
-        col.addView(stage, matchWrap())
-        val stageLabel = styledText(
-            ScanProgressLogic.stageLabel(ScanStage.IMAGES),
-            R.style.TextAppearance_Youryou_TitleMedium,
-        ).apply {
-            id = ID_SCAN_STAGE
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        }
-        scanStageView = stageLabel
-        col.addView(stageLabel, matchWrap())
-        val counts = styledText(
-            ScanProgressLogic.countsLine(ScanProgress(ScanStage.IMAGES)),
-            R.style.TextAppearance_Youryou_BodyMediumVariant,
-        ).apply {
-            id = ID_SCAN_COUNTS
-            gravity = Gravity.CENTER
-        }
-        scanCountsView = counts
-        col.addView(counts, matchWrap())
+        panel.addView(
+            stage,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height),
+        )
+        val col = column()
         val bar = LinearProgressIndicator(this).apply {
             id = ID_SCAN_PROGRESS
             isIndeterminate = false
             max = 100
             progress = 0
-            setPadding(0, dp(12), 0, 0)
+            trackThickness = dp(8)
+            trackCornerRadius = dp(4)
         }
         scanProgressBar = bar
         col.addView(bar, matchWrap())
-        // M7: the scan can be stopped here, like the escape copy's
-        // 「キャンセル」. Stopping keeps the screen and results as they were.
+        val counts = styledText(
+            ScanProgressLogic.countsLine(ScanProgress(ScanStage.IMAGES)),
+            R.style.TextAppearance_Youryou_BodyMediumVariant,
+        ).apply { id = ID_SCAN_COUNTS }
+        scanCountsView = counts
+        col.addView(counts, matchWrap())
         val cancel = outlinedButton(getString(R.string.cancel)).apply {
             id = ID_SCAN_CANCEL_BUTTON
             setOnClickListener { cancelScan() }
         }
         col.addView(cancel, matchWrap().apply { topMargin = dp(16) })
-        setContent(col)
+        setContent(page(panel, col))
         startScanAnimations(glow, character)
     }
 
@@ -1980,23 +1995,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             "まだ見ていないよ"
         }
+        setTopBar(getString(R.string.app_name), tinted = true)
         val col = column()
-        // The companion (v0.14): smaller than the v0.10-era 200dp —
-        // it accompanies the hero, it is not one. Its one line
-        // steps down with it (TitleMedium, not TitleLarge).
-        col.addView(characterView(mood, line), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(120)
-        ))
-        col.addView(centeredLine(line), matchWrap())
-        // The hero action (v0.10, confirmed as THE hero in v0.14):
-        // one big scan button. Its label uses the filled-button ink
-        // (onPrimary), not the heading color (onSurface) — that
-        // heading color made 「スキャンする」 unreadable on the fill.
         val scan = filledButton("スキャンする", hero = true).apply {
             id = ID_SCAN_BUTTON
             setOnClickListener { startScan() }
         }
-        col.addView(scan, matchWrap())
+        col.addView(scan, matchWrap().apply { bottomMargin = dp(20) })
         // The storage figure (v0.8), subordinate since v0.14: data
         // under the hero, not a second hero beside it. Shown only
         // when storage was measurable. Before a scan there is no
@@ -2023,7 +2028,7 @@ class MainActivity : AppCompatActivity() {
         if (!wide) {
             col.addView(wideGrantBlock())
         }
-        setContent(col)
+        setContent(page(frontPanel(line, characterView(mood, line)), col))
     }
 
     /**
@@ -2036,8 +2041,8 @@ class MainActivity : AppCompatActivity() {
      */
     private fun wideGrantBlock(): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(bodyText("書類や圧縮ファイルなど、写真・動画以外のファイルはまだ見えていません"))
-        val grant = textButton("もっと広く見る").apply {
+        box.addView(noteText("書類や圧縮ファイルなど、写真・動画以外のファイルはまだ見えていません"))
+        val grant = linkButton("もっと広く見る").apply {
             id = ID_WIDE_GRANT_BUTTON
             setOnClickListener {
                 try {
@@ -2076,7 +2081,6 @@ class MainActivity : AppCompatActivity() {
     fun buildStorageFigure(shares: StorageLogic.Shares): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(4))
         }
         val bar = StorageBarView(this).apply {
             id = ID_STORAGE_BAR
@@ -2084,16 +2088,27 @@ class MainActivity : AppCompatActivity() {
             contentDescription = StorageLogic.storageDescription(shares)
         }
         box.addView(bar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(20)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(16)
         ))
-        val caption = StorageLogic.storageCaption(shares)
-        box.addView(
-            styledText(caption, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, 0)
-            },
-            matchWrap(),
-        )
+        // Used / total, then the freeable amount beside the same yellow
+        // the bar uses for it.
+        StorageLogic.storageCaption(shares).split("　").forEachIndexed { index, line ->
+            box.addView(
+                styledText(line, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+                    if (index > 0) {
+                        val key = GradientDrawable().apply {
+                            cornerRadius = dp(4).toFloat()
+                            setColor(resColor(R.color.luggage))
+                            setStroke(dp(1), resColor(R.color.luggage_outline))
+                            setSize(dp(12), dp(12))
+                        }
+                        setCompoundDrawablesRelativeWithIntrinsicBounds(key, null, null, null)
+                        compoundDrawablePadding = dp(8)
+                    }
+                },
+                matchWrap().apply { topMargin = dp(if (index == 0) 10 else 2) },
+            )
+        }
         return box
     }
 
@@ -2102,14 +2117,15 @@ class MainActivity : AppCompatActivity() {
      *  itself, so the user never has to go back to Now for it. */
     private fun showDetailNotScanned() {
         syncNav(ID_NAV_DETAIL)
+        setTopBar(getString(R.string.nav_candidates))
         val col = column()
-        col.addView(bodyText(getString(R.string.detail_not_scanned)))
-        col.addView(bodyText(getString(R.string.detail_not_scanned_hint)))
+        col.addView(styledText(getString(R.string.detail_not_scanned), R.style.TextAppearance_Youryou_TitleMedium))
+        col.addView(noteText(getString(R.string.detail_not_scanned_hint)))
         val scan = filledButton("スキャンする", hero = true).apply {
             id = ID_SCAN_BUTTON
             setOnClickListener { startScan() }
         }
-        col.addView(scan, matchWrap())
+        col.addView(scan, matchWrap().apply { topMargin = dp(16) })
         setContent(col)
     }
 
@@ -2128,122 +2144,117 @@ class MainActivity : AppCompatActivity() {
             showDetailNotScanned()
             return
         }
-        val col = column()
-        // Omakase at the top of the list (v0.10). When there is
-        // nothing omakase may touch, there is no button; one line
-        // says why, split by the actual reason (UX-08, wording and
-        // logic unchanged from when this lived on Now) — the rest
-        // waits below, one by one. A disabled button that does
-        // nothing was the alternative; the reason line won because
-        // it tells the user where the candidates went instead.
         val kept = keptUris()
-        if (CandidateLogic.hasOmakaseTargets(allCandidates, kept)) {
+        // Two groups, by what the person has to do: the filled tiles can
+        // be left to omakase, the outlined ones are looked at one by one.
+        val (packed, toCheck) = allCandidates
+            .filter { it.uriString !in kept }
+            .partition { it.isOmakaseSafe }
+        val panel = tintPanel()
+        if (packed.isNotEmpty()) {
+            setTopBar("おまかせできるもの", tinted = true)
+            addCategoryRows(panel, packed, safe = true)
             val omakase = filledButton("おまかせで空ける").apply {
                 id = ID_OMAKASE_BUTTON
                 setOnClickListener { showOmakaseSheet() }
             }
-            col.addView(omakase, matchWrap())
-        } else if (allCandidates.isNotEmpty()) {
-            col.addView(bodyText(CandidateLogic.omakaseEmptyLine(allCandidates, kept)))
+            panel.addView(omakase, matchWrap().apply { topMargin = dp(12) })
+        } else {
+            setTopBar(getString(R.string.nav_candidates), tinted = true)
+            val nothing = allCandidates.isEmpty()
+            panel.addView(styledText(
+                if (nothing) getString(R.string.detail_empty)
+                else CandidateLogic.omakaseEmptyLine(allCandidates, kept),
+                R.style.TextAppearance_Youryou_TitleMedium,
+            ))
+            if (nothing) panel.addView(noteText(getString(R.string.detail_empty_hint)))
         }
-        val stageLine = CandidateLogic.formatStageSummary(
-            CandidateLogic.stageSummary(allCandidates, kept),
-        )
-        if (stageLine.isNotEmpty()) {
+        val col = column()
+        if (toCheck.isNotEmpty()) {
             col.addView(
-                styledText(stageLine, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
-                    id = ID_STAGE_SUMMARY
-                    setPadding(0, dp(4), 0, dp(8))
-                },
+                styledText("1件ずつ確かめるもの", R.style.TextAppearance_Youryou_TitleMedium)
+                    .apply { id = ID_CHECK_SECTION },
                 matchWrap(),
             )
-        }
-        // No title (nav label duplicate) and no intro sentence (it only
-        // restated the title). Category rows are the content.
-        // Category rows and counts cover only items still awaiting a
-        // decision: kept items leave the counts and live in their own
-        // list at the end, so a decision once made stays visible as
-        // made instead of silently reappearing (UX-05).
-        val grouped = CandidateLogic.activeByCategoryUnsorted(allCandidates, kept)
-        // The category bars are relative to the biggest category, so
-        // the sizes compare at a glance (v0.8).
-        val maxCategoryBytes = grouped.values.maxOfOrNull { items -> items.sumOf { it.sizeBytes } } ?: 0L
-        var first = true
-        for (cat in CandidateCategory.entries) {
-            val items = grouped[cat] ?: continue
-            if (!first) col.addView(divider())
-            first = false
-            col.addView(categoryRow(cat, items, maxCategoryBytes))
+            addCategoryRows(col, toCheck, safe = false)
+            col.addView(divider())
         }
         val keptCount = if (kept.isEmpty()) 0 else allCandidates.count { it.uriString in kept }
-        if (grouped.isEmpty() && keptCount == 0) {
-            col.addView(bodyText(getString(R.string.detail_empty)))
-            col.addView(bodyText(getString(R.string.detail_empty_hint)))
-        }
         if (keptCount > 0) {
-            if (!first) col.addView(divider())
-            col.addView(keptRow(keptCount))
+            col.addView(listRow(
+                R.drawable.ic_kept, Tile.PLAIN, "残したもの", "${keptCount}件", "",
+            ) { showKeptList() })
         }
-        // Sleeping apps live in their own frame at the end of
-        // Detail (v0.12): what shows here reflects the usage-access
-        // grant honestly — not granted, the not-visible line (the
-        // canonical honesty note, unchanged) plus the grant path;
-        // granted, the apps themselves, or that there are none.
+        // Apps are not candidates: they never enter the trash or omakase.
         val hasUsageAccess = UnusedAppRepository(this).hasAccess()
-        col.addView(unusedAppsSection(maxCategoryBytes, hasUsageAccess))
-        // The all-apps frame (v0.20, gaps M2/M4): every installed
-        // app by size, under the sleeping-apps frame. It exists
-        // only under the same usage-access grant — without the
-        // grant the sleeping frame above already carries the
-        // not-visible line and the grant path, and a second
-        // locked frame would say nothing new.
+        col.addView(unusedAppsSection(hasUsageAccess))
         if (hasUsageAccess && allApps.isNotEmpty()) {
-            col.addView(allAppsSection(maxCategoryBytes))
+            col.addView(appsRow(ID_ALL_APPS_ROW, "すべてのアプリ", allApps) { showAllApps() })
         }
-        // Rescan path (v0.10): the same scan as Now's hero button,
-        // reachable from here so re-checking after tidying up in
-        // another app never means going back to Now first. It is a
-        // re-run utility, not a second hero — hence a quiet text
-        // button at the end, under the list it refreshes.
-        val rescan = textButton("もう一度スキャンする").apply {
+        val rescan = linkButton("もう一度スキャンする").apply {
             id = ID_RESCAN_BUTTON
             setOnClickListener { startScan() }
         }
-        col.addView(rescan, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
-        // M3: the confirm bar is pinned under the list, like the
-        // category and kept screens, so it stays reachable at any
-        // scroll depth instead of at the end of the long list.
+        col.addView(rescan, wrapWrap().apply { topMargin = dp(8) })
+        // The confirm bar stays outside the scroll, in reach at any depth.
         val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val root = listScreenRoot()
         root.addView(
-            ScrollView(this).apply { addView(col) },
+            ScrollView(this).apply { addView(page(panel, col)) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
-        root.addView(confirmSlot, matchWrap())
+        root.addView(confirmSlot, screenInset())
         setContentFull(root)
         refreshConfirmBar(confirmSlot) { showDetail() }
     }
 
-    /** The entry to the kept list, at the very end of Detail (UX-05). */
-    private fun keptRow(count: Int): View {
+    private fun addCategoryRows(box: LinearLayout, items: List<Candidate>, safe: Boolean) {
+        val grouped = CandidateLogic.activeByCategoryUnsorted(items, emptySet())
+        for (cat in CandidateCategory.entries) {
+            val group = grouped[cat] ?: continue
+            box.addView(categoryRow(cat, group, safe))
+        }
+    }
+
+    /** One tappable line of the candidates screen: a tile, what it is
+     *  and how many, how much, and the way in. */
+    private fun listRow(
+        iconRes: Int, tile: Tile, label: String, count: String, size: String,
+        onClick: () -> Unit,
+    ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPadding(dp(4), dp(12), dp(4), dp(12))
+            minimumHeight = dp(60)
+            setPadding(0, dp(8), 0, dp(8))
             setBackgroundResource(selectableItemBackgroundRes)
-            contentDescription = "残したもの　${count}件"
-            setOnClickListener { showKeptList() }
+            contentDescription = listOf(label, count, size).filter { it.isNotEmpty() }.joinToString("　")
+            setOnClickListener { onClick() }
         }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(styledText("残したもの", R.style.TextAppearance_Youryou_TitleMedium))
-        texts.addView(
-            styledText("${count}件", R.style.TextAppearance_Youryou_BodyMediumVariant)
+        row.addView(
+            tileView(iconRes, tile).apply { id = ID_CATEGORY_TILE },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
         )
-        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(styledText("›", R.style.TextAppearance_Youryou_TitleLarge).apply {
-            setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-        })
+        val text = SpannableStringBuilder(label).append("  ").append(count)
+        text.setSpan(
+            TextAppearanceSpan(this, R.style.TextAppearance_Youryou_BodyMediumVariant),
+            label.length, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        row.addView(
+            styledText("", R.style.TextAppearance_Youryou_TitleMedium).apply { this.text = text },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(14); marginEnd = dp(8) },
+        )
+        if (size.isNotEmpty()) {
+            row.addView(styledText(size, R.style.TextAppearance_Youryou_BodyMediumVariant))
+        }
+        row.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_next)
+                setColorFilter(colorOf(MaterialR.attr.colorOnSurfaceVariant))
+            },
+            LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(8) },
+        )
         return row
     }
 
@@ -2260,11 +2271,11 @@ class MainActivity : AppCompatActivity() {
      *   they cannot go to the MediaStore trash, and this app never
      *   deletes another app.
      */
-    private fun unusedAppsSection(maxCategoryBytes: Long, hasUsageAccess: Boolean): View {
+    private fun unusedAppsSection(hasUsageAccess: Boolean): View {
         if (!hasUsageAccess) {
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            box.addView(bodyText("眠ったアプリ：まだ見えていません"))
-            val grant = textButton("使用状況へのアクセスを許可する").apply {
+            box.addView(noteText("眠ったアプリ：まだ見えていません"))
+            val grant = linkButton("使用状況へのアクセスを許可する").apply {
                 setOnClickListener {
                     try {
                         startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -2278,80 +2289,17 @@ class MainActivity : AppCompatActivity() {
             return box
         }
         if (unusedApps.isEmpty()) {
-            return bodyText("眠ったアプリ：今はありません")
+            return noteText("眠ったアプリ：今はありません")
         }
-        val total = unusedApps.sumOf { it.sizeBytes }
-        val row = LinearLayout(this).apply {
-            id = ID_UNUSED_ROW
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPadding(dp(4), dp(12), dp(4), dp(12))
-            setBackgroundResource(selectableItemBackgroundRes)
-            contentDescription = "眠ったアプリ　${unusedApps.size}件　${CandidateLogic.formatSize(total)}"
-            setOnClickListener { showUnusedApps() }
-        }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(styledText("眠ったアプリ", R.style.TextAppearance_Youryou_TitleMedium))
-        texts.addView(
-            styledText(
-                "${unusedApps.size}件　${CandidateLogic.formatSize(total)}",
-                R.style.TextAppearance_Youryou_BodyMediumVariant,
-            )
-        )
-        // Same relative-bar language as the category rows (v0.8).
-        val bar = ProportionBarView(this).apply {
-            fraction = StorageLogic.shareOf(total, maxOf(maxCategoryBytes, total))
-        }
-        texts.addView(bar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(6)
-        ).apply { setMargins(0, dp(6), 0, 0) })
-        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(styledText("›", R.style.TextAppearance_Youryou_TitleLarge).apply {
-            setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-        })
-        return row
+        return appsRow(ID_UNUSED_ROW, "眠ったアプリ", unusedApps) { showUnusedApps() }
     }
 
-    /**
-     * The all-apps frame's row (v0.20): same category-row language
-     * as the sleeping-apps row — title, count and total, relative
-     * bar, chevron — into the all-apps list. Shown only when the
-     * usage-access grant is in hand and the list is non-empty
-     * (showDetail gates both).
-     */
-    private fun allAppsSection(maxCategoryBytes: Long): View {
-        val total = allApps.sumOf { it.sizeBytes }
-        val row = LinearLayout(this).apply {
-            id = ID_ALL_APPS_ROW
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPadding(dp(4), dp(12), dp(4), dp(12))
-            setBackgroundResource(selectableItemBackgroundRes)
-            contentDescription = "すべてのアプリ　${allApps.size}件　${CandidateLogic.formatSize(total)}"
-            setOnClickListener { showAllApps() }
-        }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(styledText("すべてのアプリ", R.style.TextAppearance_Youryou_TitleMedium))
-        texts.addView(
-            styledText(
-                "${allApps.size}件　${CandidateLogic.formatSize(total)}",
-                R.style.TextAppearance_Youryou_BodyMediumVariant,
-            )
-        )
-        val bar = ProportionBarView(this).apply {
-            fraction = StorageLogic.shareOf(total, maxOf(maxCategoryBytes, total))
-        }
-        texts.addView(bar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(6)
-        ).apply { setMargins(0, dp(6), 0, 0) })
-        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(styledText("›", R.style.TextAppearance_Youryou_TitleLarge).apply {
-            setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-        })
-        return row
-    }
+    private fun appsRow(
+        rowId: Int, label: String, apps: List<UnusedApp>, onClick: () -> Unit,
+    ): View = listRow(
+        R.drawable.ic_kind_app, Tile.PLAIN, label, "${apps.size}件",
+        CandidateLogic.formatSize(apps.sumOf { it.sizeBytes }), onClick,
+    ).apply { id = rowId }
 
     /** The all-apps list (v0.20): every installed app, biggest
      *  first — the "where did the space go" view. Same card and
@@ -2359,13 +2307,9 @@ class MainActivity : AppCompatActivity() {
      *  offers app info only, because Android does not uninstall
      *  system apps and this list does not pretend otherwise. */
     private fun showAllApps() {
+        setTopBar("すべてのアプリ") { showDetail() }
         val rootLayout = listScreenRoot()
-        val back = textButton("← 候補").apply {
-            setOnClickListener { showDetail() }
-        }
-        rootLayout.addView(back, wrapWrap())
-        rootLayout.addView(titleText("すべてのアプリ"))
-        rootLayout.addView(bodyText("容量の大きい順です。アプリは、このアプリからは消しません。ボタンの先は Android の画面です"))
+        rootLayout.addView(noteText("容量の大きい順です。アプリは、このアプリからは消しません。ボタンの先は Android の画面です"), screenInset())
         val now = System.currentTimeMillis()
         val adapter = RecycledViewAdapter(allApps) { app ->
             buildAppCard(app, now)
@@ -2383,13 +2327,9 @@ class MainActivity : AppCompatActivity() {
      *  confirmation there; app info is where the user can also
      *  disable or clear). This app deletes nothing itself. */
     private fun showUnusedApps() {
+        setTopBar("眠ったアプリ") { showDetail() }
         val rootLayout = listScreenRoot()
-        val back = textButton("← 候補").apply {
-            setOnClickListener { showDetail() }
-        }
-        rootLayout.addView(back, wrapWrap())
-        rootLayout.addView(titleText("眠ったアプリ"))
-        rootLayout.addView(bodyText("アプリは、このアプリからは消しません。ボタンの先は Android の画面です"))
+        rootLayout.addView(noteText("アプリは、このアプリからは消しません。ボタンの先は Android の画面です"), screenInset())
         // A RecyclerView like the other lists (v0.16): bounded by
         // the installed-app count in practice, but the same
         // construction — and the same failure mode — as the lists
@@ -2547,18 +2487,7 @@ class MainActivity : AppCompatActivity() {
         }
         actions.addView(info, infoParams)
         inner.addView(actions)
-
-        val card = MaterialCardView(this).apply {
-            radius = dp(12).toFloat()
-            strokeWidth = 0
-            setCardBackgroundColor(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
-            cardElevation = dp(2).toFloat()
-            addView(inner)
-        }
-        card.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, dp(4), 0, dp(4)) }
-        return card
+        return inner
     }
 
     /** A text button at the compact-row form (v0.13, floor raised
@@ -2589,28 +2518,18 @@ class MainActivity : AppCompatActivity() {
      *  the category lists (v0.16) — a kept decision per download
      *  could grow just as large. */
     private fun showKeptList() {
+        setTopBar("残したもの") { showDetail() }
         val keptItems = CandidateLogic.keptItems(allCandidates, keptUris())
             .sortedWith(CandidateLogic.detailOrder)
         if (keptItems.isEmpty()) {
             val col = column()
-            val back = textButton("← 候補").apply {
-                setOnClickListener { showDetail() }
-            }
-            col.addView(back, wrapWrap())
-            col.addView(titleText("残したもの"))
-            col.addView(bodyText(getString(R.string.kept_empty)))
-            col.addView(bodyText(getString(R.string.kept_empty_hint)))
+            col.addView(styledText(getString(R.string.kept_empty), R.style.TextAppearance_Youryou_TitleMedium))
+            col.addView(noteText(getString(R.string.kept_empty_hint)))
             setContent(col)
             return
         }
         val rootLayout = listScreenRoot()
-        val back = textButton("← 候補").apply {
-            setOnClickListener { showDetail() }
-        }
-        rootLayout.addView(back, wrapWrap())
-        rootLayout.addView(titleText("残したもの"))
         val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        var maxSizeBytes = keptItems.maxOfOrNull { it.sizeBytes } ?: 0L
         lateinit var adapter: RecycledViewAdapter<Candidate>
         fun refresh() {
             val fresh = CandidateLogic.keptItems(allCandidates, keptUris())
@@ -2619,86 +2538,33 @@ class MainActivity : AppCompatActivity() {
                 showKeptList()
                 return
             }
-            maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
             adapter.submit(fresh)
             refreshConfirmBar(confirmSlot)
         }
         adapter = RecycledViewAdapter(keptItems) { c ->
-            candidateCard(c, isKept = true, maxSizeBytes = maxSizeBytes) { refresh() }
+            candidateCard(c, isKept = true, onChanged = { refresh() })
         }
         rootLayout.addView(
             recycledList(adapter),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
-        rootLayout.addView(confirmSlot, matchWrap())
+        rootLayout.addView(confirmSlot, screenInset())
         setContentFull(rootLayout)
         refreshConfirmBar(confirmSlot)
     }
 
-    private fun categoryRow(
-        cat: CandidateCategory, items: List<Candidate>, maxCategoryBytes: Long,
-    ): View {
-        val total = items.sumOf { it.sizeBytes }
-        // The display label (v0.14, audit L3): a fully verified
-        // duplicate set no longer answers to 「重複の可能性」.
-        val label = CandidateLogic.categoryLabel(cat, items)
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPadding(dp(4), dp(12), dp(4), dp(12))
-            setBackgroundResource(selectableItemBackgroundRes)
-            contentDescription = "$label　${items.size}件　${CandidateLogic.formatSize(total)}"
-            setOnClickListener { showCategory(cat, items) }
-        }
-        // The category's fixed accent dot (v0.15): the same hue as
-        // the kind chips inside this category, so the row and its
-        // cards read as one family at a glance. The name beside it
-        // always names the category in words — the dot is the fast
-        // channel, never the only one.
-        val dot = View(this).apply {
-            id = ID_CATEGORY_DOT
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(resColor(CategoryColors.fillRes(cat)))
-            }
-        }
-        row.addView(dot, LinearLayout.LayoutParams(dp(12), dp(12)).apply {
-            marginEnd = dp(12)
-        })
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(styledText(label, R.style.TextAppearance_Youryou_TitleMedium))
-        texts.addView(
-            styledText(
-                "${items.size}件　${CandidateLogic.formatSize(total)}",
-                R.style.TextAppearance_Youryou_BodyMediumVariant,
-            )
-        )
-        // Relative size bar (v0.8): this category against the biggest
-        // one, so the eye compares before the numbers are read.
-        val bar = ProportionBarView(this).apply {
-            fraction = StorageLogic.shareOf(total, maxCategoryBytes)
-        }
-        texts.addView(bar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(6)
-        ).apply { setMargins(0, dp(6), 0, 0) })
-        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(styledText("›", R.style.TextAppearance_Youryou_TitleLarge).apply {
-            setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-        })
-        return row
-    }
+    private fun categoryRow(cat: CandidateCategory, items: List<Candidate>, safe: Boolean): View =
+        listRow(
+            kindIconRes(cat), if (safe) Tile.PACKED else Tile.CHECK,
+            CandidateLogic.categoryLabel(cat, items), "${items.size}件",
+            CandidateLogic.formatSize(items.sumOf { it.sizeBytes }),
+        ) { showCategory(cat, items, safe) }
 
-    private fun showCategory(cat: CandidateCategory, items: List<Candidate>) {
+    private fun showCategory(cat: CandidateCategory, items: List<Candidate>, safe: Boolean) {
+        setTopBar(CandidateLogic.categoryLabel(cat, items)) { showDetail() }
         val rootLayout = listScreenRoot()
-        val back = textButton("← 候補").apply {
-            setOnClickListener { showDetail() }
-        }
-        rootLayout.addView(back, wrapWrap())
-        rootLayout.addView(titleText(CandidateLogic.categoryLabel(cat, items)))
         val confirmSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var currentItems = items
-        var maxSizeBytes = items.maxOfOrNull { it.sizeBytes } ?: 0L
         var selectedFolder: String? = null
         val folders = CandidateLogic.topFolders(items)
         fun visibleItems(): List<Candidate> = CandidateLogic.filterByFolder(currentItems, selectedFolder)
@@ -2713,16 +2579,15 @@ class MainActivity : AppCompatActivity() {
                 refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
             }
             onClearSelection = { refreshSelectionOnly() }
-            rootLayout.addView(sortRow { resubmit() })
-            if (folders.isNotEmpty()) {
-                rootLayout.addView(folderFilterRow(folders, { selectedFolder }) { chosen ->
-                    selectedFolder = chosen
-                    resubmit()
-                })
-            }
+            rootLayout.addView(
+                orderRow(folders, { selectedFolder }, { selectedFolder = it; resubmit() }) { resubmit() },
+                screenInset(),
+            )
             fun refresh() {
                 val kept = keptUris()
-                val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
+                val fresh = allCandidates.filter {
+                    it.category == cat && it.isOmakaseSafe == safe && it.uriString !in kept
+                }
                 if (fresh.isEmpty()) {
                     showDetail()
                     return
@@ -2731,14 +2596,13 @@ class MainActivity : AppCompatActivity() {
                 if (selectedFolder != null && CandidateLogic.filterByFolder(fresh, selectedFolder).isEmpty()) {
                     selectedFolder = null
                 }
-                maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
                 resubmit()
                 refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
             }
             groupAdapter = RecycledViewAdapter(
                 DuplicateLogic.groupedForDisplay(visibleItems(), detailSort)
             ) { group ->
-                duplicateGroupCard(group, maxSizeBytes, onChanged = { refresh() }, onSelectionChanged = { refreshSelectionOnly() })
+                duplicateGroupCard(group, onChanged = { refresh() }, onSelectionChanged = { refreshSelectionOnly() })
             }
             rootLayout.addView(
                 recycledList(groupAdapter),
@@ -2757,13 +2621,10 @@ class MainActivity : AppCompatActivity() {
             // Ordering (v0.12, gap U1): one quiet chip row — the order
             // changes, nothing else does. Sorting updates the adapter in
             // place without tearing down the RecyclerView.
-            rootLayout.addView(sortRow { resubmit() })
-            if (folders.isNotEmpty()) {
-                rootLayout.addView(folderFilterRow(folders, { selectedFolder }) { chosen ->
-                    selectedFolder = chosen
-                    resubmit()
-                })
-            }
+            rootLayout.addView(
+                orderRow(folders, { selectedFolder }, { selectedFolder = it; resubmit() }) { resubmit() },
+                screenInset(),
+            )
             // The cards live in a RecyclerView (v0.16): this list is
             // where the device-scale categories land — 62,702 old
             // downloads on the user's device — and building every card
@@ -2777,7 +2638,9 @@ class MainActivity : AppCompatActivity() {
             // re-filtering or re-sorting the whole category.
             fun refresh() {
                 val kept = keptUris()
-                val fresh = allCandidates.filter { it.category == cat && it.uriString !in kept }
+                val fresh = allCandidates.filter {
+                    it.category == cat && it.isOmakaseSafe == safe && it.uriString !in kept
+                }
                 if (fresh.isEmpty()) {
                     showDetail()
                     return
@@ -2786,52 +2649,43 @@ class MainActivity : AppCompatActivity() {
                 if (selectedFolder != null && CandidateLogic.filterByFolder(fresh, selectedFolder).isEmpty()) {
                     selectedFolder = null
                 }
-                maxSizeBytes = fresh.maxOfOrNull { it.sizeBytes } ?: 0L
                 resubmit()
                 refreshConfirmBar(confirmSlot) { refreshSelectionOnly() }
             }
             adapter = RecycledViewAdapter(CandidateLogic.sortedFor(detailSort, visibleItems())) { c ->
-                candidateCard(c, isKept = false, maxSizeBytes = maxSizeBytes, onChanged = { refresh() }, onSelectionChanged = { refreshSelectionOnly() })
+                candidateCard(c, isKept = false, onChanged = { refresh() }, onSelectionChanged = { refreshSelectionOnly() })
             }
             rootLayout.addView(
                 recycledList(adapter),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
             )
         }
-        rootLayout.addView(confirmSlot, matchWrap())
+        rootLayout.addView(confirmSlot, screenInset())
         setContentFull(rootLayout)
         refreshConfirmBar(confirmSlot, onClearSelection)
     }
 
-    /**
-     * Visual container grouping a duplicate set's original and copies
-     * together (Phase 1) so folder and date differences can be compared
-     * at a glance. Verified groups offer a quiet toggle to select or
-     * deselect all copies while keeping the original untouched.
-     */
+    /** One duplicate set: what it is, the shortcut for its copies, and
+     *  its members as ordinary rows. No box around rows. */
     private fun duplicateGroupCard(
         group: DuplicateLogic.DuplicateGroup,
-        maxSizeBytes: Long,
         onChanged: () -> Unit,
         onSelectionChanged: () -> Unit = onChanged,
     ): View {
-        val inner = LinearLayout(this).apply {
+        val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(8))
+            setPadding(0, dp(12), 0, dp(12))
         }
         val headerText = if (group.verified) {
             "重複グループ（確認済み・${group.members.size}件）"
         } else {
             "重複の可能性（${group.members.size}件）"
         }
-        inner.addView(
-            styledText(headerText, R.style.TextAppearance_Youryou_BodyMediumVariant)
-                .apply { setPadding(dp(4), 0, dp(4), dp(6)) },
-            matchWrap(),
-        )
+        fun inset() = wrapWrap().apply { marginStart = dp(12); marginEnd = dp(12) }
+        box.addView(styledText(headerText, R.style.TextAppearance_Youryou_TitleMedium), inset())
         if (group.verified && group.copies.isNotEmpty()) {
             val allCopiesSelected = group.copies.all { selected.containsKey(it.uriString) }
-            val toggle = outlinedButton(
+            val toggle = linkButton(
                 if (allCopiesSelected) "コピー側の選択を外す" else "コピー側をまとめて選ぶ"
             ).apply {
                 id = ID_DUP_GROUP_SELECT
@@ -2844,127 +2698,98 @@ class MainActivity : AppCompatActivity() {
                     onSelectionChanged()
                 }
             }
-            inner.addView(
-                toggle,
-                wrapWrap().apply { setMargins(dp(4), 0, dp(4), dp(4)) },
-            )
+            box.addView(toggle, inset())
         }
         for (member in group.members) {
-            inner.addView(
+            box.addView(
                 candidateCard(
-                    member, isKept = false, maxSizeBytes = maxSizeBytes,
+                    member, isKept = false,
                     onChanged = onChanged, onSelectionChanged = onSelectionChanged,
                 )
             )
         }
-        val card = MaterialCardView(this).apply {
-            radius = dp(14).toFloat()
-            strokeWidth = dp(1)
-            strokeColor = colorOf(MaterialR.attr.colorOutlineVariant)
-            setCardBackgroundColor(colorOf(MaterialR.attr.colorSurfaceContainerLow))
-            cardElevation = 0f
-            addView(inner)
-        }
-        card.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, dp(8), 0, dp(8)) }
-        return card
+        return box
     }
 
-    /** The category list's ordering control: three M3 choice chips,
-     *  exactly one checked — the current [detailSort]. Tapping
-     *  another re-orders the list in place. */
-    private fun sortRow(onSortChanged: () -> Unit): View {
-        val row = LinearLayout(this).apply {
-            id = ID_SORT_ROW
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        val chips = ArrayList<Pair<DetailSort, Chip>>(DetailSort.entries.size)
-        for (sort in DetailSort.entries) {
-            val chip = Chip(this).apply {
-                text = sort.label
-                isCheckable = true
-                isChecked = detailSort == sort
-                // The M3 filter-chip check mark (v0.14, audit L1):
-                // the selected order must read at a glance, not only
-                // from a faint fill difference.
-                isCheckedIconVisible = true
-                contentDescription = "並び替え：${sort.label}"
-                setOnClickListener {
-                    if (detailSort != sort) {
-                        detailSort = sort
-                        for ((s, c) in chips) c.isChecked = (s == sort)
-                        onSortChanged()
-                    } else {
-                        isChecked = true
-                    }
-                }
-            }
-            chips += sort to chip
-            row.addView(
-                chip,
-                wrapWrap().apply { if (sort.ordinal > 0) marginStart = dp(8) },
-            )
-        }
-        // At a large font the three chips no longer fit the width.
-        // Scrolling keeps every label whole instead of clipping it.
-        return HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(row, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ))
-        }
-    }
-
-    /** Quiet horizontal folder-filter chip row (Phase 2), shown only
-     *  when a category spans 2+ folders. */
-    private fun folderFilterRow(
+    /** The list's order and folder, one quiet button each: the current
+     *  choice is the label, the others open on tap. */
+    private fun orderRow(
         folders: List<String>,
-        currentSelection: () -> String?,
-        onSelect: (String?) -> Unit,
+        currentFolder: () -> String?,
+        onFolder: (String?) -> Unit,
+        onSort: () -> Unit,
     ): View {
         val row = LinearLayout(this).apply {
-            id = ID_FOLDER_FILTER_ROW
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(8))
         }
-        val options: List<Pair<String?, String>> = listOf(null to "すべて") + folders.map { it to it }
-        val chips = ArrayList<Pair<String?, Chip>>(options.size)
-        for ((index, pair) in options.withIndex()) {
-            val (folderVal, label) = pair
-            val chip = Chip(this).apply {
-                text = label
-                isCheckable = true
-                isChecked = currentSelection() == folderVal
-                isCheckedIconVisible = true
-                contentDescription = "フォルダ絞り込み：$label"
-                setOnClickListener {
-                    if (currentSelection() != folderVal) {
-                        for ((f, c) in chips) c.isChecked = (f == folderVal)
-                        onSelect(folderVal)
-                    } else {
-                        isChecked = true
-                    }
+        val sort = menuButton(R.drawable.ic_sort).apply { id = ID_SORT_ROW }
+        fun showSort() {
+            sort.text = detailSort.label
+            sort.contentDescription = "並び替え：${detailSort.label}"
+        }
+        showSort()
+        sort.setOnClickListener {
+            choose(sort, DetailSort.entries.map { it.label }, detailSort.ordinal) { index ->
+                detailSort = DetailSort.entries[index]
+                showSort()
+                onSort()
+            }
+        }
+        row.addView(sort, wrapWrap())
+        if (folders.isNotEmpty()) {
+            val options: List<String?> = listOf<String?>(null) + folders
+            val folder = menuButton(R.drawable.ic_folder).apply { id = ID_FOLDER_FILTER_ROW }
+            fun showFolder() {
+                folder.text = currentFolder() ?: "すべてのフォルダ"
+                folder.contentDescription = "フォルダ絞り込み：${currentFolder() ?: "すべて"}"
+            }
+            showFolder()
+            folder.setOnClickListener {
+                choose(
+                    folder, options.map { it ?: "すべてのフォルダ" }, options.indexOf(currentFolder()),
+                ) { index ->
+                    onFolder(options[index])
+                    showFolder()
                 }
             }
-            chips += folderVal to chip
             row.addView(
-                chip,
-                wrapWrap().apply { if (index > 0) marginStart = dp(8) },
+                folder,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = dp(20) },
             )
         }
-        return HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(row)
+        return row
+    }
+
+    private fun menuButton(iconRes: Int): MaterialButton = linkButton("").apply {
+        val ink = ColorStateList.valueOf(colorOf(MaterialR.attr.colorOnSurfaceVariant))
+        setIconResource(iconRes)
+        iconSize = dp(20)
+        iconPadding = dp(6)
+        iconTint = ink
+        setTextColor(ink)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    /** A single-choice menu; picking the current one changes nothing. */
+    private fun choose(anchor: View, labels: List<String>, current: Int, onPick: (Int) -> Unit) {
+        val popup = PopupMenu(this, anchor)
+        labels.forEachIndexed { index, label ->
+            popup.menu.add(1, index, index, label).isChecked = index == current
         }
+        popup.menu.setGroupCheckable(1, true, true)
+        popup.setOnMenuItemClickListener { item ->
+            if (item.itemId != current) onPick(item.itemId)
+            true
+        }
+        popup.show()
     }
 
     private fun showFreed() {
         syncNav(ID_NAV_FREED)
+        setTopBar(getString(R.string.nav_trash), tinted = true)
         // v0.18: the trash listing reports its failures like the
         // scan does. A listing that read nothing may not present
         // itself as an empty trash (「0件」 would be a lie about
@@ -2983,38 +2808,26 @@ class MainActivity : AppCompatActivity() {
         val trashedTotalBytes = prefsLong("trashedTotalBytes")
         val trashBytes = trashed.sumOf { it.sizeBytes }
         val rootLayout = listScreenRoot()
-        // No title (nav duplicate): the two honest numbers are the heroes.
-        // The cumulative number says exactly what it counts (UX-01):
-        // what this app itself moved to the trash — accumulated on
-        // every approved move, manual and omakase alike. It is NOT
-        // space actually freed: items sit in the OS trash until the
-        // user empties it there, and that second number says so.
-        rootLayout.addView(bigNumber("このアプリでゴミ箱へ移した量", CandidateLogic.formatSize(trashedTotalBytes)))
-        // The two amounts as bars against each other (v0.8): the
-        // difference between "moved so far" and "still sitting in
-        // the trash" reads visually, not just as two numbers.
+        // What sits in the trash now comes first: it is what can still be
+        // restored. The app's running total is the smaller fact below.
+        val panel = tintPanel()
         val amountScale = maxOf(trashedTotalBytes, trashBytes)
-        rootLayout.addView(amountBar(trashedTotalBytes, amountScale))
-        rootLayout.addView(
-            if (trashUnreadable) {
-                bigNumber("ゴミ箱の中", "読み取れませんでした")
-            } else {
-                bigNumber("ゴミ箱の中", "${CandidateLogic.formatSize(trashBytes)}（${trashed.size}件）")
-            }
+        panel.addView(
+            if (trashUnreadable) bigNumber("ゴミ箱の中", "読み取れませんでした")
+            else bigNumber("ゴミ箱の中", "${CandidateLogic.formatSize(trashBytes)}（${trashed.size}件）")
         )
-        // The two bars wear different roles (v0.15): the cumulative
-        // amount is the app's own record (secondary, the data color),
-        // what still sits in the trash is the "can still come back"
-        // amount — tertiary, the same family as the storage figure's
-        // freeable slice. The labels above each bar always name the
-        // amount in words; the hue is the second channel.
-        rootLayout.addView(amountBar(trashBytes, amountScale, MaterialR.attr.colorTertiary))
+        panel.addView(amountBar(trashBytes, amountScale, MaterialR.attr.colorTertiary))
+        panel.addView(
+            noteText("このアプリでゴミ箱へ移した量　${CandidateLogic.formatSize(trashedTotalBytes)}")
+        )
+        panel.addView(amountBar(trashedTotalBytes, amountScale))
         val nothingYet = !trashUnreadable && trashed.isEmpty() && trashedTotalBytes == 0L
         if (nothingYet) {
-            rootLayout.addView(bodyText(getString(R.string.freed_empty_hint)))
+            panel.addView(noteText(getString(R.string.freed_empty_hint)))
         } else if (!trashUnreadable && trashed.isNotEmpty()) {
-            rootLayout.addView(bodyText(getString(R.string.freed_auto_delete)))
+            panel.addView(noteText(getString(R.string.freed_auto_delete)))
         }
+        rootLayout.addView(panel)
         val nowSec = System.currentTimeMillis() / 1000
         val urgentTrashed = trashed.filter {
             CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
@@ -3026,7 +2839,7 @@ class MainActivity : AppCompatActivity() {
             }
             rootLayout.addView(
                 restoreUrgent,
-                wrapWrap().apply { setMargins(0, dp(4), 0, dp(4)) },
+                screenInset().apply { topMargin = dp(12) },
             )
         }
         // The trashed items themselves in a RecyclerView (v0.16),
@@ -3051,348 +2864,198 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * One item in the trash, with the same face as the candidate
-     * cards (v0.14, meaningful audit M6): the item in the trash is
-     * the SAME item the user decided about as a candidate, and
-     * restoring is re-deciding that decision — the moment
-     * identification matters most. So the trash card carries the
-     * candidate card's face too: the same thumbnail (same loader,
-     * kind-icon fallback), the name biggest beside it, and the
-     * kind with the size. The thumbnail here is for looking, not
-     * a button: the one action on this card is ［復元］.
-     */
+    /** A trashed item keeps the candidate row's face: restoring is
+     *  re-deciding the decision that put it here. */
     private fun trashCard(c: Candidate): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+        val nowSec = System.currentTimeMillis() / 1000
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(rowName(c))
+        texts.addView(noteText(
+            "${CandidateLogic.kindChipLabel(c)}　${CandidateLogic.formatSize(c.sizeBytes)}"
+        ))
+        metaLine(c)?.let { texts.addView(it) }
+        val expiryLabel = CandidateLogic.trashExpiryLabel(c.dateExpiresSec, nowSec)
+        if (expiryLabel.isNotEmpty()) {
+            texts.addView(noteText(expiryLabel).apply {
+                id = ID_TRASH_EXPIRY
+                if (CandidateLogic.isTrashExpiringSoon(c.dateExpiresSec, nowSec)) {
+                    setTextColor(colorOf(MaterialR.attr.colorError))
+                }
+            })
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val thumb = ImageView(this).apply {
+        texts.addView(
+            linkButton("復元").apply { setOnClickListener { launchUntrash(listOf(c)) } },
+            wrapWrap(),
+        )
+        val thumb = thumbView(c, 88).apply {
             id = ID_TRASH_THUMB
-            scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = "ゴミ箱の中：${c.name}"
-            setImageResource(kindIconRes(c.category))
-            setColorFilter(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-            tag = c.uriString
         }
-        val thumbPx = dp(56)
-        header.addView(thumb, LinearLayout.LayoutParams(thumbPx, thumbPx))
-        thumbnailLoader.load(c.uriString, thumbPx) { bmp ->
+        return itemRow(thumb, texts)
+    }
+
+    // ---- item rows: one shape for candidates, kept and trashed items ----
+
+    private fun itemRow(thumb: ImageView, texts: View): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(12), dp(4), dp(4))
+            addView(thumb, LinearLayout.LayoutParams(dp(88), dp(88)))
+            addView(
+                texts,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = dp(14) },
+            )
+        }
+
+    /** The file name, the largest text of its row. The preview shows a
+     *  long one in full. */
+    private fun rowName(c: Candidate): TextView = nameText(c.name).apply {
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    /** Where it is and how old, or null when neither is known. */
+    private fun metaLine(c: Candidate): TextView? {
+        val meta = CandidateLogic.formatMetaLine(
+            c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
+        )
+        if (meta.isEmpty()) return null
+        return noteText(meta).apply {
+            id = ID_CARD_META
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+    }
+
+    /** The item's picture. Until one arrives — or for files that have
+     *  none — its kind icon on the same tile the candidates screen uses. */
+    private fun thumbView(c: Candidate, sizeDp: Int): ImageView {
+        val thumb = tileView(
+            kindIconRes(c.category), if (c.isOmakaseSafe) Tile.PACKED else Tile.CHECK,
+        )
+        thumb.clipToOutline = true
+        thumb.scaleType = ImageView.ScaleType.FIT_CENTER
+        dp(sizeDp * 3 / 10).let { thumb.setPadding(it, it, it, it) }
+        thumb.tag = c.uriString
+        thumbnailLoader.load(c.uriString, dp(sizeDp)) { bmp ->
             if (bmp != null && thumb.tag == c.uriString) {
                 thumb.clearColorFilter()
+                thumb.setPadding(0, 0, 0, 0)
+                thumb.scaleType = ImageView.ScaleType.CENTER_CROP
+                thumb.background = tileBackground(Tile.PLAIN)
                 thumb.setImageBitmap(bmp)
             }
         }
-        header.addView(
-            nameText(c.name),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { marginStart = dp(12) },
-        )
-        row.addView(header)
-        row.addView(
-            styledText(
-                "${CandidateLogic.kindChipLabel(c)}　${CandidateLogic.formatSize(c.sizeBytes)}",
-                R.style.TextAppearance_Youryou_BodyMediumVariant,
-            ).apply { setPadding(0, dp(8), 0, 0) }
-        )
-        val nowSec = System.currentTimeMillis() / 1000
-        val meta = CandidateLogic.formatMetaLine(c.relativePath, c.dateAddedSec, nowSec)
-        if (meta.isNotEmpty()) {
-            row.addView(
-                styledText(meta, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
-                    id = ID_CARD_META
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.MIDDLE
-                    setPadding(0, dp(4), 0, 0)
-                },
-                matchWrap(),
-            )
-        }
-        val expiryLabel = CandidateLogic.trashExpiryLabel(c.dateExpiresSec, nowSec)
-        if (expiryLabel.isNotEmpty()) {
-            row.addView(
-                styledText(expiryLabel, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
-                    id = ID_TRASH_EXPIRY
-                    if (CandidateLogic.isTrashExpiringSoon(c.dateExpiresSec, nowSec)) {
-                        setTextColor(colorOf(MaterialR.attr.colorError))
-                    }
-                    setPadding(0, dp(4), 0, 0)
-                },
-                matchWrap(),
-            )
-        }
-        val restore = outlinedButton("復元").apply {
-            setOnClickListener { launchUntrash(listOf(c)) }
-        }
-        row.addView(restore, wrapWrap())
-        val card = MaterialCardView(this).apply {
-            radius = dp(12).toFloat()
-            strokeWidth = 0
-            setCardBackgroundColor(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
-            cardElevation = dp(2).toFloat()
-            addView(row)
-        }
-        card.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, dp(6), 0, dp(6)) }
-        return card
+        return thumb
     }
 
     // ---- cards ------------------------------------------------------------
 
     /**
-     * The fact chips — one visual language for one item's facts,
-     * shared by the candidate card and the large preview (v0.14,
-     * meaningful audit M4: the preview used to flatten the same
-     * facts into one grey line, where the backup state — the core
-     * of a stage-B decision — sank). Kind+size as a solid chip in
-     * the kind's own fixed accent color (v0.15, see
-     * [CategoryColors] — until v0.14 this chip wore primary, which
-     * also diluted primary's "pressable" meaning; the kind chip is
-     * never pressable), backup state as an outlined chip (check
-     * mark when confirmed), and the status (stage / kept / the
-     * original's role) as a second outlined chip. Shape + text
-     * label carry the meaning, never color alone.
-     *
-     * The stage chip's fill (v0.15): stage A — the side omakase
-     * may move — wears a quiet secondaryContainer fill, so the two
-     * stages differ in fill as well as in words; stage B keeps the
-     * plain outline, and the kept / original chips keep their
-     * long-standing outline form untouched (the kept chip's
-     * treatment is a standing user decision, not this change's
-     * business). Neither stage reads as a warning: both fills are
-     * container tones, and the words always say the stage outright.
-     *
-     * Two audit-driven absences: kinds with no backup concept and
-     * nothing known about backup get NO backup chip (L2 — a frame
-     * of non-information), and a verified duplicate's kind and
-     * status speak the verified language (L3/L6, via
-     * [CandidateLogic]).
+     * The facts of one item, each as its own plain line: what has to be
+     * done with it (the tile says the same by shape), kind and size,
+     * then the backup and the SSD copy when there is something to say.
      */
-    fun factChipRow(c: Candidate, isKept: Boolean): LinearLayout {
-        val chipRow = LinearLayout(this).apply {
+    fun buildFacts(c: Candidate, isKept: Boolean): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val status = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }
-        val kindLabel = CandidateLogic.kindChipLabel(c)
-        val kindChip = Chip(this).apply {
-            text = "$kindLabel　${CandidateLogic.formatSize(c.sizeBytes)}"
-            contentDescription = "種類：$kindLabel、容量：${CandidateLogic.formatSize(c.sizeBytes)}"
-            isClickable = false
-            isFocusable = false
-            chipBackgroundColor = ColorStateList.valueOf(
-                resColor(CategoryColors.fillRes(c.category))
-            )
-            setTextColor(resColor(CategoryColors.onFillRes(c.category)))
-        }
-        chipRow.addView(kindChip, wrapWrap())
-        if (CandidateLogic.showsBackupChip(c)) {
-            val backupChip = Chip(this).apply {
-                text = if (c.backup == BackupStatus.CONFIRMED) "✓ ${c.backup.label}" else c.backup.label
-                contentDescription = "バックアップ：${c.backup.label}"
-                isClickable = false
-                isFocusable = false
-                chipBackgroundColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
-                chipStrokeColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorOutline))
-                chipStrokeWidth = dp(1).toFloat()
-                setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-            }
-            chipRow.addView(backupChip, wrapWrap().apply { marginStart = dp(8) })
-        }
-        if (c.escapedVerified) {
-            // The escape state (v0.17): a verified copy of this
-            // item sits in the destination the user picked. It
-            // rides in the same outlined-chip language as the
-            // backup state it complements — the words carry it,
-            // the check mark is the fast channel. Driven by the
-            // app's own verified record (EscapeRecords), applied
-            // at load; an item whose file changed since its
-            // escape does not wear it.
-            val ssdChip = Chip(this).apply {
-                text = "✓ SSDにコピー済み"
-                contentDescription = "SSDにコピー済み（確認済み）"
-                isClickable = false
-                isFocusable = false
-                chipBackgroundColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
-                chipStrokeColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorOutline))
-                chipStrokeWidth = dp(1).toFloat()
-                setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-            }
-            chipRow.addView(ssdChip, wrapWrap().apply { marginStart = dp(8) })
-        }
-        val statusChip = Chip(this).apply {
-            // A kept item is out of omakase and out of the undecided
-            // lists; its chip says 「残した」, never 「おまかせ対象」
-            // (UX-12, with UX-05). A verified duplicate's original
-            // says 「原本」 instead of a stage (v0.12): it is the
-            // side that stays, never a trash target. Its spoken name
-            // is a role, not a stage (v0.14, audit L6).
-            text = CandidateLogic.stageChipText(c, isKept)
             contentDescription = CandidateLogic.statusChipDescription(c, isKept)
-            isClickable = false
-            isFocusable = false
-            if (!isKept && !c.isDupOriginal && c.tier == Tier.A) {
-                // Stage A wears a quiet fill (v0.15, see the
-                // factChipRow doc): the omakase side is told from
-                // the one-by-one side by fill as well as by words.
-                chipBackgroundColor = ColorStateList.valueOf(
-                    colorOf(MaterialR.attr.colorSecondaryContainer)
-                )
-                chipStrokeWidth = 0f
-                setTextColor(colorOf(MaterialR.attr.colorOnSecondaryContainer))
-            } else {
-                chipBackgroundColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
-                chipStrokeColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorOutline))
-                chipStrokeWidth = dp(1).toFloat()
-                setTextColor(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-            }
         }
-        chipRow.addView(statusChip, wrapWrap().apply { marginStart = dp(8) })
-        return chipRow
+        val tile = when {
+            isKept || c.isDupOriginal -> Tile.PLAIN
+            c.isOmakaseSafe -> Tile.PACKED
+            else -> Tile.CHECK
+        }
+        status.addView(
+            tileView(kindIconRes(c.category), tile).apply { id = ID_CATEGORY_TILE },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) },
+        )
+        status.addView(styledText(
+            CandidateLogic.stageChipText(c, isKept), R.style.TextAppearance_Youryou_LabelLarge,
+        ))
+        box.addView(status, matchWrap())
+        box.addView(noteText(
+            "${CandidateLogic.kindChipLabel(c)}　${CandidateLogic.formatSize(c.sizeBytes)}"
+        ))
+        backupText(c)?.let { box.addView(noteText(it)) }
+        if (c.escapedVerified) box.addView(noteText("✓ SSDにコピー済み"))
+        return box
+    }
+
+    private fun backupText(c: Candidate): String? = when {
+        !CandidateLogic.showsBackupChip(c) -> null
+        c.backup == BackupStatus.CONFIRMED -> "✓ ${c.backup.label}"
+        else -> c.backup.label
     }
 
     private fun candidateCard(
         c: Candidate,
         isKept: Boolean,
-        maxSizeBytes: Long = 0L,
         onChanged: () -> Unit,
         onSelectionChanged: () -> Unit = onChanged,
     ): View {
         val isSelected = selected.containsKey(c.uriString)
-        val inner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-        }
-        // Header row (v0.11): a small preview on the left, the name —
-        // still the biggest text (concept: size is not a score) — on
-        // its right. The thumbnail reuses the v0.7 loader (standard
-        // loadThumbnail, lazy + cached, kind-icon placeholder), so
-        // images and videos show the actual item and other kinds
-        // show their kind icon, never a blank. Tap regions on a card:
-        // the thumbnail ONLY opens the large preview; the two
-        // buttons below keep their existing jobs (keep / select for
-        // the confirm sheet); the rest of the card does nothing.
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val thumb = ImageView(this).apply {
+        val thumb = thumbView(c, 88).apply {
             id = ID_CARD_THUMB
-            scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = "プレビューを開く：${c.name}"
-            isClickable = true
-            isFocusable = true
-            setBackgroundResource(selectableItemBackgroundBorderlessRes)
-            setImageResource(kindIconRes(c.category))
-            setColorFilter(colorOf(MaterialR.attr.colorOnSurfaceVariant))
-            tag = c.uriString
+            foreground = ContextCompat.getDrawable(this@MainActivity, selectableItemBackgroundRes)
             setOnClickListener { showPreview(c, isKept, onChanged) }
         }
-        val thumbPx = dp(56)
-        header.addView(thumb, LinearLayout.LayoutParams(thumbPx, thumbPx))
-        thumbnailLoader.load(c.uriString, thumbPx) { bmp ->
-            if (bmp != null && thumb.tag == c.uriString) {
-                thumb.clearColorFilter()
-                thumb.setImageBitmap(bmp)
-            }
-        }
-        header.addView(
-            nameText(c.name),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { marginStart = dp(12) },
-        )
-        inner.addView(header)
-        // Design A chips row: the shared fact language (factChipRow),
-        // spoken by the card and — since v0.14 — by the large
-        // preview alike. The reason stays plain body text below: it
-        // is a sentence the user must be able to read.
-        val chipRow = factChipRow(c, isKept)
-        chipRow.setPadding(0, dp(8), 0, 0)
-        inner.addView(chipRow)
-        val meta = CandidateLogic.formatMetaLine(
-            c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
-        )
-        if (meta.isNotEmpty()) {
-            inner.addView(
-                styledText(meta, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
-                    id = ID_CARD_META
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.MIDDLE
-                    setPadding(0, dp(6), 0, 0)
-                },
-                matchWrap(),
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(rowName(c))
+        // The original of a verified set is the side that stays.
+        if (c.isDupOriginal && !isKept) {
+            texts.addView(
+                styledText(
+                    CandidateLogic.stageChipText(c, isKept), R.style.TextAppearance_Youryou_LabelLarge,
+                ).apply { contentDescription = CandidateLogic.statusChipDescription(c, isKept) }
             )
         }
-        // A thin relative-size bar (v0.8): this item against the
-        // biggest in the same list — a visual cue only; the size
-        // itself stays in the chip and is never a score.
-        if (maxSizeBytes > 0) {
-            val sizeBar = ProportionBarView(this).apply {
-                fraction = StorageLogic.shareOf(c.sizeBytes, maxSizeBytes)
-            }
-            inner.addView(sizeBar, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)
-            ).apply { setMargins(0, dp(8), 0, 0) })
-        }
-        inner.addView(bodyText(c.reason))
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        // Design A: ［残す］ is Outlined (teal label), ［ゴミ箱へ］ is Filled.
-        // On a kept card the same spot offers ［もどす］, undoing the
-        // keep decision (UX-05).
-        val keep = outlinedButton(if (isKept) "もどす" else "残す").apply {
+        texts.addView(noteText(CandidateLogic.formatSize(c.sizeBytes)))
+        backupText(c)?.let { texts.addView(noteText(it)) }
+        if (c.escapedVerified) texts.addView(noteText("✓ SSDにコピー済み"))
+        metaLine(c)?.let { texts.addView(it) }
+        texts.addView(noteText(c.reason))
+        val keep = linkButton(if (isKept) "もどす" else "残す").apply {
             setOnClickListener {
                 if (isKept) unmarkKept(c.uriString) else markKept(c.uriString)
                 selected.remove(c.uriString)
                 onChanged()
             }
         }
-        row.addView(keep)
-        // A verified duplicate's original has NO trash pick (v0.12):
-        // it left the deletable side when the hash proved the set.
-        // It can still be marked kept like anything else — that only
-        // moves it to the kept list — but no path from this card
-        // selects it for the trash.
-        if (!c.isDupOriginal) {
-            // M3: selecting only marks the item; nothing moves until the
-            // confirm bar and its sheet, so the label says 「選ぶ」.
-            val pick = filledButton(if (isSelected) getString(R.string.pick_selected) else getString(R.string.pick_select))
-            pick.setOnClickListener {
-                if (selected.containsKey(c.uriString)) selected.remove(c.uriString)
-                else selected[c.uriString] = c
-                onSelectionChanged()
+        texts.addView(keep, wrapWrap())
+        val row = itemRow(thumb, texts)
+        if (isSelected) {
+            row.background = GradientDrawable().apply {
+                cornerRadius = resources.getDimension(R.dimen.radius_medium)
+                setColor(resColor(R.color.selected_row))
             }
-            row.addView(pick, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(8) })
         }
-        inner.addView(row)
-
-        val card = MaterialCardView(this).apply {
-            radius = dp(12).toFloat()
-            // Design A: elevated card — white (surfaceContainerLowest) face
-            // with a soft shadow, no outline. Selection is still marked with
-            // a primary stroke PLUS the button label change, so state never
-            // depends on color alone.
-            strokeWidth = if (isSelected) dp(2) else 0
-            if (isSelected) strokeColor = colorOf(MaterialR.attr.colorPrimary)
-            setCardBackgroundColor(colorOf(MaterialR.attr.colorSurfaceContainerLowest))
-            cardElevation = dp(if (isSelected) 4 else 2).toFloat()
-            addView(inner)
+        // The original is not offered for the trash.
+        if (!c.isDupOriginal) {
+            val pick = AppCompatCheckBox(this).apply {
+                id = ID_CARD_PICK
+                background = null
+                buttonDrawable = ContextCompat.getDrawable(this@MainActivity, R.drawable.pick_toggle)
+                // The theme's tint would paint over the check mark.
+                buttonTintList = null
+                contentDescription = "${getString(R.string.pick_select)}：${c.name}"
+                isChecked = isSelected
+                setOnClickListener {
+                    if (selected.containsKey(c.uriString)) selected.remove(c.uriString)
+                    else selected[c.uriString] = c
+                    onSelectionChanged()
+                }
+            }
+            row.addView(pick, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        val lp = LinearLayout.LayoutParams(
+        row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, dp(6), 0, dp(6)) }
-        card.layoutParams = lp
-        return card
+        ).apply { setMargins(0, dp(4), 0, dp(4)) }
+        return row
     }
 
     // ---- omakase sheet ------------------------------------------------------
@@ -3423,11 +3086,20 @@ class MainActivity : AppCompatActivity() {
         )
         // Per-kind breakdown (UX-03(b) + Phase 2): kind, count and subtotal.
         for (b in CandidateLogic.breakdownByCategory(targets)) {
-            col.addView(bodyText("・${b.label}　${b.count}件（${CandidateLogic.formatSize(b.totalBytes)}）"))
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            line.addView(
+                tileView(kindIconRes(b.category), Tile.PACKED),
+                LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) },
+            )
+            line.addView(bodyText("${b.label}　${b.count}件（${CandidateLogic.formatSize(b.totalBytes)}）"))
+            col.addView(line, matchWrap())
         }
         // The reassurance names the deadline, like the manual sheet
         // (UX-07): 30 days in the OS trash, restorable until then.
-        col.addView(bodyText("ゴミ箱へ移すだけです。30日は戻せます"))
+        col.addView(noteText("ゴミ箱へ移すだけです。30日は戻せます"))
         // The items themselves, behind a toggle (UX-03(a)): a lazily
         // loaded thumbnail list (v0.7) holding EVERY target as data,
         // scrollable end to end — never a sampled few.
@@ -3450,17 +3122,17 @@ class MainActivity : AppCompatActivity() {
                 dp(OmakaseAdapter.listHeightDp(rows.size)),
             ),
         )
-        val toggle = textButton("中身を見る")
+        val toggle = linkButton("中身を見る")
         toggle.setOnClickListener {
             val opening = namesBox.visibility != View.VISIBLE
             namesBox.visibility = if (opening) View.VISIBLE else View.GONE
             toggle.text = if (opening) "中身を閉じる" else "中身を見る"
         }
-        col.addView(toggle, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
+        col.addView(toggle, wrapWrap())
         col.addView(namesBox, matchWrap())
         // One short line so the OS dialog never feels sudden (v0.7):
         // after [空ける], Android's own confirmation screen appears.
-        col.addView(bodyText("このあと Android の確認画面が出ます"))
+        col.addView(noteText("このあと Android の確認画面が出ます"), matchWrap().apply { bottomMargin = dp(8) })
         val go = filledButton("空ける")
         go.setOnClickListener {
             omakaseDialog?.dismiss()
@@ -3492,98 +3164,80 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(24), dp(8), dp(24), dp(24))
         }
         col.addView(sheetHandle())
-        val totalSize = CandidateLogic.formatSize(items.sumOf { it.sizeBytes })
-        val breakdown = if (items.size > 1) CandidateLogic.formatBreakdownLine(items) else ""
-        val summaryText = if (breakdown.isNotEmpty()) {
-            "選択中：${items.size}件（$totalSize）\n$breakdown"
+        val totalLine = "${items.size}件　${CandidateLogic.formatSize(items.sumOf { it.sizeBytes })}"
+        if (items.size == 1) {
+            // One item: show the thing itself, not a list of one.
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(nameText(items[0].name))
+            texts.addView(noteText(totalLine).apply { id = ID_CONFIRM_SUMMARY })
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(thumbView(items[0], 96), LinearLayout.LayoutParams(dp(96), dp(96)))
+            head.addView(
+                texts,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = dp(16) },
+            )
+            col.addView(head, matchWrap())
         } else {
-            "選択中：${items.size}件（$totalSize）"
-        }
-        col.addView(
-            styledText(summaryText, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+            col.addView(titleText(totalLine))
+            col.addView(noteText(CandidateLogic.formatBreakdownLine(items)).apply {
                 id = ID_CONFIRM_SUMMARY
-                setPadding(0, dp(4), 0, dp(8))
-            },
-            matchWrap(),
-        )
+            })
+        }
         // No 「ゴミ箱へ入れるもの」 heading: it only restated the
         // ［ゴミ箱へ入れる］ action below (the omakase sheet has no
         // heading either — its total is the headline). Duplicate
         // display, removed in MINIMAL_AUDIT_v2 (noise #2).
         val safe = CandidateLogic.safe(items)
         val risky = CandidateLogic.risky(items)
-        for (c in safe) col.addView(bodyText("・${c.name}　${CandidateLogic.formatSize(c.sizeBytes)}"))
+        if (items.size > 1) for (c in safe) col.addView(bodyText("・${c.name}　${CandidateLogic.formatSize(c.sizeBytes)}"))
 
         var warningCheck: MaterialCheckBox? = null
         var excludeRisky = false
         lateinit var refreshActions: () -> Unit
 
         if (risky.isNotEmpty()) {
+            // A pale luggage-yellow face: stop and look, not an alarm.
+            val ink = colorOf(MaterialR.attr.colorOnTertiaryContainer)
             val frame = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+                setPadding(dp(16), dp(12), dp(16), dp(4))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
-                    // The warning is a FRAME, not a filled area
-                    // (v0.14, meaningful audit M2): the filled
-                    // errorContainer was the largest warning-colored
-                    // surface in the app, placed at the most careful
-                    // moment in it, so the color reached the user's
-                    // feelings before the facts did — against the
-                    // concept's 「怖がらせない」. The error role now
-                    // survives only as the border and the heading;
-                    // the facts inside are plain onSurface text. The
-                    // safety floor is untouched: the frame, the item
-                    // list, the mandatory check and the exclude path
-                    // all stay. The rule is recorded in the art
-                    // direction (design/DESIGN_A_M3.md): in this app
-                    // the error roles are lines and headings, never
-                    // areas.
-                    setColor(android.graphics.Color.TRANSPARENT)
-                    setStroke(dp(1), colorOf(MaterialR.attr.colorError))
+                    cornerRadius = resources.getDimension(R.dimen.radius_medium)
+                    setColor(colorOf(MaterialR.attr.colorTertiaryContainer))
                 }
             }
             frame.addView(
                 styledText("バックアップなし／不明", R.style.TextAppearance_Youryou_TitleMedium)
-                    .apply { setTextColor(colorOf(MaterialR.attr.colorError)) }
+                    .apply { setTextColor(ink) }
             )
-            for (c in risky) {
-                // No per-item backup suffix: the frame heading already
-                // says なし／不明, and the card showed the 3-value state.
+            if (items.size > 1) for (c in risky) {
                 frame.addView(
                     styledText(
                         "・${c.name}　${CandidateLogic.formatSize(c.sizeBytes)}",
                         R.style.TextAppearance_Youryou_BodyMedium,
-                    )
+                    ).apply { setTextColor(ink) }
                 )
             }
             warningCheck = MaterialCheckBox(this).apply {
-                // H2: the backup state is not readable from other apps, so
-                // it is never claimed as 「ない」 here — only "not confirmed".
-                text = "バックアップは確認できませんでした。ゴミ箱の30日を過ぎると戻せません"
-                buttonTintList = ColorStateList.valueOf(colorOf(MaterialR.attr.colorError))
+                text = "30日を過ぎると戻せません。それでも入れます"
+                setTextAppearance(R.style.TextAppearance_Youryou_BodyLarge)
+                setTextColor(ink)
+                minimumHeight = dp(48)
                 setOnCheckedChangeListener { _, _ -> refreshActions() }
             }
-            frame.addView(warningCheck)
-            val excludeBtn = outlinedButton("この分だけ外して進む").apply {
-                setTextColor(colorOf(MaterialR.attr.colorError))
-                strokeColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorError))
-                setOnClickListener {
-                    risky.forEach { selected.remove(it.uriString) }
-                    excludeRisky = true
-                    isEnabled = false
-                    refreshActions()
-                }
-            }
-            frame.addView(excludeBtn, wrapWrap())
+            frame.addView(warningCheck, matchWrap())
             col.addView(frame, matchWrap())
         }
-        col.addView(bodyText("30日は復元できます。"))
+        col.addView(noteText("30日は復元できます"), matchWrap().apply { topMargin = dp(12) })
 
         val trashBtn = filledButton("ゴミ箱へ入れる")
         // M4: a disabled button cannot be tapped, so the reason sits
         // right above it, shown only while it is disabled.
-        val gateHint = bodyText(getString(R.string.trash_disabled_hint))
+        val gateHint = noteText(getString(R.string.trash_disabled_hint))
 
         // The single action on this sheet is moving to the trash. There
         // is deliberately no permanent-delete action: concept v3 removed
@@ -3635,6 +3289,17 @@ class MainActivity : AppCompatActivity() {
             ).apply { setPadding(0, dp(2), 0, 0) },
             matchWrap(),
         )
+        if (risky.isNotEmpty() && safe.isNotEmpty()) {
+            val excludeBtn = textButton("この分だけ外して進む").apply {
+                setOnClickListener {
+                    risky.forEach { selected.remove(it.uriString) }
+                    excludeRisky = true
+                    isEnabled = false
+                    refreshActions()
+                }
+            }
+            col.addView(excludeBtn, wrapWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
+        }
         refreshActions()
         return ScrollView(this).apply { addView(col) }
     }
@@ -3682,76 +3347,43 @@ class MainActivity : AppCompatActivity() {
         val big = ImageView(this).apply {
             id = ID_PREVIEW_IMAGE
             scaleType = ImageView.ScaleType.FIT_CENTER
+            dp(112).let { setPadding(it, it, it, it) }
             contentDescription = "プレビュー：${c.name}"
+            background = tileBackground(Tile.PLAIN)
+            clipToOutline = true
             setImageResource(kindIconRes(c.category))
             setColorFilter(colorOf(MaterialR.attr.colorOnSurfaceVariant))
             tag = c.uriString
         }
         col.addView(big, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(320)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(280)
         ))
         thumbnailLoader.load(c.uriString, dp(640)) { bmp ->
             if (bmp != null && big.tag == c.uriString) {
                 big.clearColorFilter()
+                big.setPadding(0, 0, 0, 0)
                 big.setImageBitmap(bmp)
             }
         }
-        col.addView(
-            nameText(c.name).apply { setPadding(0, dp(16), 0, 0) },
-            matchWrap(),
-        )
-        // The facts in the card's own chip language (v0.14, audit
-        // M4): the preview is where the user LOOKS and decides, so
-        // its facts carry the same structure as the card's — kind
-        // and size filled, backup outlined, status outlined —
-        // instead of one flat grey line where the backup state sank
-        // to a row element. The video's length, the one fact the
-        // card does not carry, rides as its own small line.
-        val previewChips = factChipRow(c, isKept)
-        previewChips.setPadding(0, dp(8), 0, 0)
-        col.addView(previewChips, matchWrap())
-        val meta = CandidateLogic.formatMetaLine(
-            c.relativePath, c.dateAddedSec, System.currentTimeMillis() / 1000,
-        )
-        if (meta.isNotEmpty()) {
-            col.addView(
-                styledText(meta, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
-                    id = ID_CARD_META
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.MIDDLE
-                    setPadding(0, dp(8), 0, 0)
-                },
-                matchWrap(),
-            )
-        }
+        col.addView(nameText(c.name), matchWrap().apply { topMargin = dp(16) })
+        col.addView(buildFacts(c, isKept), matchWrap())
+        metaLine(c)?.let { col.addView(it) }
         val duration = CandidateLogic.formatDuration(c.durationMs)
         if (duration.isNotEmpty()) {
-            col.addView(
-                styledText("長さ $duration", R.style.TextAppearance_Youryou_BodyMediumVariant)
-                    .apply { setPadding(0, dp(8), 0, 0) },
-                matchWrap(),
-            )
+            col.addView(noteText("長さ $duration"))
         }
-        col.addView(bodyText(c.reason))
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        val keep = outlinedButton(if (isKept) "もどす" else "残す").apply {
-            setOnClickListener {
-                if (isKept) unmarkKept(c.uriString) else markKept(c.uriString)
-                selected.remove(c.uriString)
-                previewDialog?.dismiss()
-                onChanged()
+        col.addView(noteText(c.reason))
+        // One filled action, the others step down. The original of a
+        // verified set is not offered for the trash.
+        if (!c.isDupOriginal) {
+            val trash = filledButton(getString(R.string.trash_candidate)).apply {
+                setOnClickListener {
+                    previewDialog?.dismiss()
+                    showConfirmSheetFor(c)
+                }
             }
+            col.addView(trash, matchWrap().apply { topMargin = dp(16) })
         }
-        row.addView(keep)
-        // The escape entry (v0.17): one item, copied to the SSD
-        // the user picked, verified there — the original stays.
-        // It is offered for originals too: escaping is a copy, not
-        // a removal, so the "originals are never targets" rule
-        // (which is about the trash) does not apply to it.
         val escape = outlinedButton(getString(R.string.escape_action)).apply {
             id = ID_ESCAPE_BUTTON
             setOnClickListener {
@@ -3759,24 +3391,16 @@ class MainActivity : AppCompatActivity() {
                 startEscapeFlow(listOf(c), onChanged)
             }
         }
-        row.addView(escape, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginStart = dp(8) })
-        // An original has no trash action here either (v0.12): the
-        // preview is for looking and for the keep decision; the
-        // trash path exists only for the copies.
-        if (!c.isDupOriginal) {
-            // M3: this opens the confirm sheet; it does not trash by itself.
-            val trash = filledButton(getString(R.string.trash_candidate))
-            trash.setOnClickListener {
+        col.addView(escape, matchWrap())
+        val keep = textButton(if (isKept) "もどす" else "残す").apply {
+            setOnClickListener {
+                if (isKept) unmarkKept(c.uriString) else markKept(c.uriString)
+                selected.remove(c.uriString)
                 previewDialog?.dismiss()
-                showConfirmSheetFor(c)
+                onChanged()
             }
-            row.addView(trash, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(8) })
         }
-        col.addView(row)
+        col.addView(keep, matchWrap())
         return ScrollView(this).apply { addView(col) }
     }
 
@@ -3871,12 +3495,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun colorOf(attr: Int): Int = MaterialColors.getColor(this, attr, 0)
 
-    /** A plain color RESOURCE (not a theme role): the fixed accent
-     *  colors of v0.15 live outside the theme on purpose, so the
-     *  Dynamic Color overlay cannot repaint them (see
-     *  [CategoryColors]). */
+    /** A plain color resource: the luggage and selection colors that
+     *  have no theme role. */
     private fun resColor(resId: Int): Int =
-        androidx.core.content.ContextCompat.getColor(this, resId)
+        ContextCompat.getColor(this, resId)
 
     private fun matchWrap() = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -3891,7 +3513,77 @@ class MainActivity : AppCompatActivity() {
         // The navigation bar is a sibling below this page, so the
         // page only needs a little air at the bottom — not a gap
         // tall enough to clear an overlaid bar.
-        setPadding(dp(16), dp(16), dp(16), dp(24))
+        val side = resources.getDimensionPixelSize(R.dimen.screen_padding)
+        setPadding(side, dp(20), side, dp(24))
+    }
+
+    /** The tinted face at the top of a main screen. It continues the top
+     *  bar, so only its lower corners are round. */
+    private fun tintPanel(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val side = resources.getDimensionPixelSize(R.dimen.screen_padding)
+        setPadding(side, dp(4), side, dp(20))
+        background = GradientDrawable().apply {
+            setColor(colorOf(MaterialR.attr.colorPrimaryContainer))
+            val r = resources.getDimension(R.dimen.radius_large)
+            cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+        }
+    }
+
+    private fun page(panel: View, body: View): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(panel)
+        addView(body)
+    }
+
+    /** What this screen is called, and — on an inner list — the way back. */
+    private fun setTopBar(title: String, tinted: Boolean = false, onBack: (() -> Unit)? = null) {
+        val isAppName = title == getString(R.string.app_name)
+        toolbar.title = title
+        toolbar.setTitleTextAppearance(
+            this,
+            if (isAppName) R.style.TextAppearance_Youryou_TitleLarge
+            else R.style.TextAppearance_Youryou_HeadlineSmall,
+        )
+        toolbar.setTitleTextColor(colorOf(MaterialR.attr.colorOnSurface))
+        topBox.setBackgroundColor(
+            colorOf(if (tinted) MaterialR.attr.colorPrimaryContainer else MaterialR.attr.colorSurface)
+        )
+        if (onBack == null) {
+            toolbar.navigationIcon = null
+            return
+        }
+        toolbar.setNavigationIcon(R.drawable.ic_back)
+        toolbar.setNavigationIconTint(colorOf(MaterialR.attr.colorOnSurface))
+        toolbar.navigationContentDescription = getString(R.string.back_to_candidates)
+        toolbar.setNavigationOnClickListener { onBack() }
+    }
+
+    /** What a tile's shape says: filled = can be left to omakase,
+     *  outlined = look at it one by one, plain = neither. */
+    private enum class Tile { PACKED, CHECK, PLAIN }
+
+    private fun tileBackground(tile: Tile): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dp(13).toFloat()
+        when (tile) {
+            Tile.PACKED -> setColor(resColor(R.color.luggage))
+            Tile.CHECK -> {
+                setColor(colorOf(MaterialR.attr.colorSurface))
+                setStroke((1.5f * resources.displayMetrics.density).toInt(), resColor(R.color.luggage_outline))
+            }
+            Tile.PLAIN -> setColor(colorOf(MaterialR.attr.colorSurfaceContainerHigh))
+        }
+    }
+
+    private fun tileView(iconRes: Int, tile: Tile): ImageView = ImageView(this).apply {
+        background = tileBackground(tile)
+        scaleType = ImageView.ScaleType.CENTER
+        setImageResource(iconRes)
+        setColorFilter(when (tile) {
+            Tile.PACKED -> resColor(R.color.luggage_line)
+            Tile.CHECK -> resColor(R.color.luggage_outline_icon)
+            Tile.PLAIN -> colorOf(MaterialR.attr.colorOnSurfaceVariant)
+        })
     }
 
     private fun setContent(col: LinearLayout) {
@@ -3921,20 +3613,27 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** The list screens' scaffold (v0.16): a vertical root with
-     *  the same side padding and Navigation Bar clearance as
-     *  [column]. The caller adds its header views, then the
-     *  RecyclerView (weight 1), then — on the picking screens — a
-     *  confirm slot at the bottom. */
+    /** The list screens' scaffold (v0.16): header views, then the
+     *  RecyclerView (weight 1), then — on the picking screens — a confirm
+     *  slot at the bottom. It has no side padding: the rows carry their
+     *  own, so a selected row's face can run a little wider than its text. */
     private fun listScreenRoot(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(16), dp(16), dp(24))
+    }
+
+    /** Header and footer views of a list screen, on the screen margin. */
+    private fun screenInset() = matchWrap().apply {
+        val side = resources.getDimensionPixelSize(R.dimen.screen_padding)
+        marginStart = side
+        marginEnd = side
     }
 
     private fun <T> recycledList(adapter: RecycledViewAdapter<T>): RecyclerView =
         RecyclerView(this).apply {
             id = ID_CATEGORY_LIST
             layoutManager = LinearLayoutManager(this@MainActivity)
+            setPadding(dp(8), dp(4), dp(8), dp(16))
+            clipToPadding = false
             this.adapter = adapter
         }
 
@@ -3967,6 +3666,7 @@ class MainActivity : AppCompatActivity() {
     private fun divider(): View = View(this).apply {
         setBackgroundColor(colorOf(MaterialR.attr.colorOutlineVariant))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            .apply { topMargin = dp(8); bottomMargin = dp(8) }
     }
 
     // Buttons by emphasis (M3 component-selection): filled = primary action,
@@ -3977,7 +3677,8 @@ class MainActivity : AppCompatActivity() {
     private fun filledButton(label: String, hero: Boolean = false): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonStyle).apply {
             text = label
-            minimumHeight = dp(if (hero) 64 else 48)
+            minimumHeight = dp(if (hero) 64 else 60)
+            shape()
             isSingleLine = false
             maxLines = 3
             ellipsize = null
@@ -3988,7 +3689,9 @@ class MainActivity : AppCompatActivity() {
     private fun outlinedButton(label: String): MaterialButton =
         MaterialButton(this, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
             text = label
-            minimumHeight = dp(48)
+            minimumHeight = dp(56)
+            shape()
+            strokeColor = ColorStateList.valueOf(colorOf(MaterialR.attr.colorPrimary))
             isSingleLine = false
             maxLines = 3
             ellipsize = null
@@ -4003,6 +3706,7 @@ class MainActivity : AppCompatActivity() {
         MaterialButton(this, null, MaterialR.attr.materialButtonStyle).apply {
             text = label
             minimumHeight = dp(48)
+            shape()
             isSingleLine = false
             maxLines = 3
             ellipsize = null
@@ -4013,6 +3717,21 @@ class MainActivity : AppCompatActivity() {
             strokeWidth = 0
             elevation = 0f
         }
+
+    /** A text button whose words sit on the text edge of its column. */
+    private fun linkButton(label: String): MaterialButton = textButton(label).apply {
+        setPadding(0, paddingTop, 0, paddingBottom)
+        minWidth = dp(48)
+        minimumWidth = dp(48)
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+    }
+
+    /** One button shape. No insets: the height given is the height seen. */
+    private fun MaterialButton.shape() {
+        cornerRadius = resources.getDimensionPixelSize(R.dimen.radius_medium)
+        insetTop = 0
+        insetBottom = 0
+    }
 
     /** Enabled ink is the role that belongs on this button. Disabled
      *  ink steps back so a button that cannot be pressed still looks
@@ -4049,6 +3768,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(3), 0, dp(3))
         }
 
+    /** Supporting facts, one step below [bodyText]. */
+    private fun noteText(s: String): TextView =
+        styledText(s, R.style.TextAppearance_Youryou_BodyMediumVariant).apply {
+            setPadding(0, dp(2), 0, dp(2))
+        }
+
     /** A Freed-screen amount as a proportion bar (v0.8), scaled
      *  against the larger of the screen's two amounts. The fill
      *  role defaults to secondary (data ink); the trash-resident
@@ -4061,18 +3786,18 @@ class MainActivity : AppCompatActivity() {
             fraction = StorageLogic.shareOf(bytes, scaleBytes)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(10)
-            ).apply { setMargins(dp(4), 0, dp(4), dp(8)) }
+            ).apply { setMargins(0, 0, 0, dp(8)) }
         }
 
     private fun bigNumber(label: String, value: String): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, 0, 0, dp(8))
         }
         box.addView(styledText(label, R.style.TextAppearance_Youryou_LabelLarge))
         box.addView(styledText(value, R.style.TextAppearance_Youryou_HeadlineMedium))
         return box
     }
 
-    private fun scopeNote(): TextView = bodyText(scopeText())
+    private fun scopeNote(): TextView = noteText(scopeText())
 }

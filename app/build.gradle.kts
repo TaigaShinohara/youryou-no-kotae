@@ -35,8 +35,8 @@ android {
         applicationId = "com.taigashinohara.youryounokotae"
         minSdk = 30
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.21.0"
+        versionCode = 22
+        versionName = "0.22.0"
     }
 
     signingConfigs {
@@ -86,8 +86,7 @@ android {
 
 dependencies {
     // Material Components for Android (Views): real M3 components
-    // (Navigation Bar, Bottom Sheet, chips, Material buttons/cards)
-    // and DynamicColors for Material You on API 31+.
+    // (Navigation Bar, Bottom Sheet, Material buttons).
     implementation("com.google.android.material:material:1.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

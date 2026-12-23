@@ -7,17 +7,16 @@
     <dimen name="spacing_16">16dp</dimen>
     <dimen name="spacing_24">24dp</dimen>
 
-    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="screen_padding">20dp</dimen>
     <dimen name="card_padding">16dp</dimen>
     <dimen name="card_spacing">12dp</dimen>
     <dimen name="list_row_min_height">56dp</dimen>
     <dimen name="min_touch_target">48dp</dimen>
     <dimen name="top_app_bar_height">64dp</dimen>
 
-    <!-- Shape scale: small = chips, medium = cards, large = sheets.
-         Not everything is fully rounded (M3 shape rules). -->
-    <dimen name="radius_small">8dp</dimen>
-    <dimen name="radius_medium">12dp</dimen>
-    <dimen name="radius_large">16dp</dimen>
+    <!-- 角丸：小さな面／行とボタン／大きな面とシート。 -->
+    <dimen name="radius_small">12dp</dimen>
+    <dimen name="radius_medium">20dp</dimen>
+    <dimen name="radius_large">28dp</dimen>
     <dimen name="radius_sheet_top">28dp</dimen>
 </resources>
