@@ -47,4 +47,5 @@
     <color name="character_line">#D3F3F3</color>
     <color name="character_cheek">#F59C8C</color>
     <color name="character_ground">#0F2C2E</color>
+    <color name="scan_glow">#3F8A8E</color>
 </resources>
