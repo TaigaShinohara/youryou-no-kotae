@@ -15,8 +15,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.R as MaterialR
-import com.google.android.material.color.MaterialColors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -126,7 +124,7 @@ class ThumbnailLoader(private val resolver: ContentResolver) {
  *  arrives — a row is never blank. */
 fun kindIconRes(category: CandidateCategory): Int = when (category) {
     CandidateCategory.INSTALLER -> R.drawable.ic_kind_installer
-    CandidateCategory.SCREENSHOT,
+    CandidateCategory.SCREENSHOT -> R.drawable.ic_kind_screenshot
     CandidateCategory.LARGE_PHOTO,
     CandidateCategory.MESSENGER_MEDIA -> R.drawable.ic_kind_image
     CandidateCategory.LARGE_VIDEO,
@@ -159,7 +157,7 @@ class OmakaseAdapter(
     }
 
     private val iconTint: Int =
-        MaterialColors.getColor(context, MaterialR.attr.colorOnSurfaceVariant, 0)
+        androidx.core.content.ContextCompat.getColor(context, R.color.luggage_line)
     private val thumbPx: Int = dp(THUMB_DP)
 
     private fun dp(v: Int): Int = (v * context.resources.displayMetrics.density).toInt()
@@ -175,7 +173,11 @@ class OmakaseAdapter(
         }
         val thumb = ImageView(context).apply {
             id = ID_THUMB
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(androidx.core.content.ContextCompat.getColor(context, R.color.luggage))
+            }
+            clipToOutline = true
             contentDescription = null
         }
         row.addView(thumb, LinearLayout.LayoutParams(thumbPx, thumbPx))
@@ -206,17 +208,19 @@ class OmakaseAdapter(
         val row = rows[position]
         holder.name.text = row.name
         holder.size.text = CandidateLogic.formatSize(row.sizeBytes)
-        // Placeholder first: the kind icon, tinted with the existing
-        // onSurfaceVariant role (no new colors). If a thumbnail
+        // Placeholder first: the kind icon on a filled luggage tile
+        // (everything in this list can be freed). If a thumbnail
         // arrives and this holder still shows the same item, swap it
         // in untinted; recycled holders are protected by the tag.
         val thumb = holder.thumb
         thumb.tag = row.uriString
+        thumb.scaleType = ImageView.ScaleType.CENTER
         thumb.setImageResource(kindIconRes(row.category))
         thumb.setColorFilter(iconTint)
         loader.load(row.uriString, thumbPx) { bmp ->
             if (bmp != null && thumb.tag == row.uriString) {
                 thumb.clearColorFilter()
+                thumb.scaleType = ImageView.ScaleType.CENTER_CROP
                 thumb.setImageBitmap(bmp)
             }
         }

@@ -52,8 +52,8 @@ enum class CandidateCategory(val label: String, val hasBackupConcept: Boolean) {
  * blacklist is fixed in code and cannot be lifted by settings).
  */
 enum class Tier(val chipLabel: String) {
-    A("A・おまかせ対象"),
-    B("B・1件ずつ確認"),
+    A("おまかせできる"),
+    B("1件ずつ確かめる"),
 }
 
 data class Candidate(
@@ -516,45 +516,6 @@ object CandidateLogic {
         breakdownByCategory(items).joinToString("・") {
             "${it.label} ${it.count}件（${formatSize(it.totalBytes)}）"
         }
-
-    /** High-level safety-stage breakdown for the Detail screen (Phase 3):
-     *  separates omakase-safe (stage A) from per-item (stage B) counts
-     *  and bytes so the user sees the overall shape at a glance. */
-    data class StageSummary(
-        val stageACount: Int,
-        val stageABytes: Long,
-        val stageBCount: Int,
-        val stageBBytes: Long,
-    )
-
-    fun stageSummary(all: List<Candidate>, keptUris: Set<String>): StageSummary {
-        var aCount = 0
-        var aBytes = 0L
-        var bCount = 0
-        var bBytes = 0L
-        for (c in all) {
-            if (c.uriString in keptUris) continue
-            if (c.isOmakaseSafe) {
-                aCount++
-                aBytes += c.sizeBytes
-            } else {
-                bCount++
-                bBytes += c.sizeBytes
-            }
-        }
-        return StageSummary(aCount, aBytes, bCount, bBytes)
-    }
-
-    fun formatStageSummary(summary: StageSummary): String {
-        val parts = ArrayList<String>(2)
-        if (summary.stageACount > 0) {
-            parts += "おまかせ対象 ${summary.stageACount}件（${formatSize(summary.stageABytes)}）"
-        }
-        if (summary.stageBCount > 0) {
-            parts += "1件ずつ確認 ${summary.stageBCount}件（${formatSize(summary.stageBBytes)}）"
-        }
-        return parts.joinToString(" · ")
-    }
 
     private val OMAKASE_MEDIA_KINDS = setOf(
         CandidateCategory.SCREEN_RECORDING,

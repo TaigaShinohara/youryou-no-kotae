@@ -66,29 +66,4 @@ class Phase3EnhancementTest {
             ),
         )
     }
-
-    @Test
-    fun stageSummarySeparatesOmakaseSafeAndPerItemCandidatesExcludingKept() {
-        val a1 = Candidate(
-            "content://a/1", "app.apk", CandidateCategory.INSTALLER,
-            50_000_000L, daysAgo(30), BackupStatus.UNKNOWN, "installer",
-        )
-        val a2Kept = Candidate(
-            "content://a/2", "shot.png", CandidateCategory.SCREENSHOT,
-            4_000_000L, daysAgo(30), BackupStatus.UNKNOWN, "shot",
-        )
-        val b1 = Candidate(
-            "content://b/1", "Screen_Recording.mp4", CandidateCategory.SCREEN_RECORDING,
-            30_000_000L, daysAgo(5), BackupStatus.UNKNOWN, "rec",
-        )
-        val summary = CandidateLogic.stageSummary(listOf(a1, a2Kept, b1), setOf(a2Kept.uriString))
-        assertEquals(1, summary.stageACount)
-        assertEquals(50_000_000L, summary.stageABytes)
-        assertEquals(1, summary.stageBCount)
-        assertEquals(30_000_000L, summary.stageBBytes)
-        assertEquals(
-            "おまかせ対象 1件（50 MB） · 1件ずつ確認 1件（30 MB）",
-            CandidateLogic.formatStageSummary(summary),
-        )
-    }
 }

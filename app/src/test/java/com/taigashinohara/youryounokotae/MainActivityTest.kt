@@ -16,12 +16,12 @@ import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.CheckBox
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.R as MaterialR
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.chip.Chip
 import com.google.android.material.color.MaterialColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -399,81 +399,42 @@ class MainActivityTest {
     }
 
     @Test
-    fun kindChipWearsTheCategorysFixedAccent() {
-        // v0.15: the kind chip's fill is the category's FIXED accent
-        // resource — resolved from R.color, not from a theme role,
-        // so the Dynamic Color overlay cannot repaint it — and its
-        // ink is the checked pair. Another category wears another
-        // hue.
+    fun factsNameTheKindAndSizeInWords() {
+        // The kind is said in words (and by its icon), never by a hue
+        // of its own: yellow is reserved for what can be freed.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        fun kindChipFor(cat: CandidateCategory): Chip {
-            val c = Candidate(
-                "content://x/f", "f", cat, 10_000_000L, 0L,
-                BackupStatus.UNKNOWN, "理由",
-            )
-            return activity.factChipRow(c, isKept = false).getChildAt(0) as Chip
-        }
-        val video = kindChipFor(CandidateCategory.LARGE_VIDEO)
-        assertEquals(
-            androidx.core.content.ContextCompat.getColor(activity, R.color.cat_large_video),
-            video.chipBackgroundColor!!.defaultColor,
+        val c = Candidate(
+            "content://x/f", "f", CandidateCategory.LARGE_VIDEO, 10_000_000L, 0L,
+            BackupStatus.UNKNOWN, "理由",
         )
-        assertEquals(
-            androidx.core.content.ContextCompat.getColor(activity, R.color.cat_on_large_video),
-            video.textColors.defaultColor,
-        )
-        val photo = kindChipFor(CandidateCategory.LARGE_PHOTO)
-        assertTrue(
-            video.chipBackgroundColor!!.defaultColor !=
-                photo.chipBackgroundColor!!.defaultColor
-        )
+        val texts = allText(activity.buildFacts(c, isKept = false))
+        assertTrue(texts.any { it == "大容量動画　10 MB" })
+        assertTrue(texts.any { it == "バックアップ不明" })
     }
 
     @Test
-    fun stageChipFillTellsAFromB() {
-        // v0.15: stage A — the side omakase may move — wears a
-        // quiet secondaryContainer fill, so the stages differ in
-        // fill as well as words; stage B keeps the long-standing
-        // outlined form. The words themselves are untouched.
+    fun tileFillTellsOmakaseFromOneByOne() {
+        // A filled tile can be left to omakase; an outlined one is
+        // looked at one by one. The words beside it say the same.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        fun statusChipFor(c: Candidate): Chip {
-            val row = activity.factChipRow(c, isKept = false)
-            return row.getChildAt(row.childCount - 1) as Chip
-        }
-        val a = statusChipFor(
-            Candidate(
-                "content://x/a.apk", "a.apk", CandidateCategory.INSTALLER,
-                10_000_000L, 0L, BackupStatus.UNKNOWN, "理由",
-            )
+        val luggage = androidx.core.content.ContextCompat.getColor(activity, R.color.luggage)
+        fun facts(cat: CandidateCategory): View = activity.buildFacts(
+            Candidate("content://x/f", "f", cat, 10_000_000L, 0L, BackupStatus.UNKNOWN, "理由"),
+            isKept = false,
         )
-        assertEquals("A・おまかせ対象", a.text.toString())
-        assertEquals(
-            MaterialColors.getColor(activity, MaterialR.attr.colorSecondaryContainer, 0),
-            a.chipBackgroundColor!!.defaultColor,
-        )
-        assertEquals(
-            MaterialColors.getColor(activity, MaterialR.attr.colorOnSecondaryContainer, 0),
-            a.textColors.defaultColor,
-        )
-        val b = statusChipFor(
-            Candidate(
-                "content://x/v.mp4", "v.mp4", CandidateCategory.LARGE_VIDEO,
-                10_000_000L, 0L, BackupStatus.UNKNOWN, "理由",
-            )
-        )
-        assertEquals("B・1件ずつ確認", b.text.toString())
-        assertEquals(
-            MaterialColors.getColor(activity, MaterialR.attr.colorSurfaceContainerLowest, 0),
-            b.chipBackgroundColor!!.defaultColor,
-        )
-        assertTrue(b.chipStrokeWidth > 0f)
+        fun fill(root: View): Int =
+            (findById(root, MainActivity.ID_CATEGORY_TILE)!!.background
+                as android.graphics.drawable.GradientDrawable).color!!.defaultColor
+        val a = facts(CandidateCategory.INSTALLER)
+        assertTrue(allText(a).any { it == "おまかせできる" })
+        assertEquals(luggage, fill(a))
+        val b = facts(CandidateCategory.LARGE_VIDEO)
+        assertTrue(allText(b).any { it == "1件ずつ確かめる" })
+        assertTrue(fill(b) != luggage)
     }
 
     @Test
-    fun categoryRowDotWearsTheCategoryAccent() {
-        // v0.15: the Detail category row opens with a dot in the
-        // category's fixed accent — the same hue as the kind chips
-        // inside — next to the category's name in words.
+    fun omakaseCategoryRowWearsTheFilledTile() {
         grantMediaPermissions()
         Robolectric.buildContentProvider(FakeMediaProvider::class.java).create("media")
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -482,13 +443,14 @@ class MainActivityTest {
         waitFor("scan to land on Detail") {
             allText(root).any { it.contains("スクショ") }
         }
+        assertTrue(allText(root).any { it == "おまかせできるもの" })
         val row = findByContentDescription(root, "スクショ")
         assertNotNull(row)
-        val dot = findById(row!!, MainActivity.ID_CATEGORY_DOT)
-        assertNotNull("category row must carry its accent dot", dot)
-        val bg = dot!!.background as android.graphics.drawable.GradientDrawable
+        val tile = findById(row!!, MainActivity.ID_CATEGORY_TILE)
+        assertNotNull("category row must carry its tile", tile)
+        val bg = tile!!.background as android.graphics.drawable.GradientDrawable
         assertEquals(
-            androidx.core.content.ContextCompat.getColor(activity, R.color.cat_screenshot),
+            androidx.core.content.ContextCompat.getColor(activity, R.color.luggage),
             bg.color!!.defaultColor,
         )
     }
@@ -524,7 +486,7 @@ class MainActivityTest {
         assertTrue(texts.any { it.contains("movie.mp4") })
         assertTrue(texts.any { it == "大容量動画　500 MB" })
         assertTrue(texts.any { it == "バックアップ不明" })
-        assertTrue(texts.any { it == "B・1件ずつ確認" })
+        assertTrue(texts.any { it == "1件ずつ確かめる" })
         // The video's length, the one fact the card does not carry,
         // as its own small line.
         assertTrue(texts.any { it == "長さ 3:24" })
@@ -639,11 +601,13 @@ class MainActivityTest {
         assertTrue(texts.any { it.contains("原本です") })
         assertTrue(texts.any { it == DuplicateLogic.VERIFIED_REASON })
         assertFalse(texts.any { it.contains("中身は未確認") })
-        // The kind chips speak the verified language too.
-        assertTrue(texts.any { it.startsWith("重複（確認済み）　") })
+        assertTrue(texts.any { it.startsWith("重複グループ（確認済み") })
         // Exactly ONE card offers the trash pick: the copy's. The
         // original left the deletable side.
-        assertEquals(1, texts.count { it == "選ぶ" })
+        assertEquals(
+            1,
+            findAll(root, CheckBox::class.java).count { it.id == MainActivity.ID_CARD_PICK },
+        )
         assertEquals(2, texts.count { it == "残す" })
     }
 
@@ -791,11 +755,11 @@ class MainActivityTest {
         // Default order (unchanged from before v0.12): within the
         // same safety tier, biggest first.
         assertEquals(listOf("ShotB.png", "ShotC.png", "ShotA.png"), shotOrder())
-        findButtonWithText(root, "古い順")!!.performClick()
+        chooseFrom(root, MainActivity.ID_SORT_ROW, "古い順")
         assertEquals(listOf("ShotA.png", "ShotC.png", "ShotB.png"), shotOrder())
-        findButtonWithText(root, "大きい順")!!.performClick()
+        chooseFrom(root, MainActivity.ID_SORT_ROW, "大きい順")
         assertEquals(listOf("ShotB.png", "ShotC.png", "ShotA.png"), shotOrder())
-        findButtonWithText(root, "標準の順")!!.performClick()
+        chooseFrom(root, MainActivity.ID_SORT_ROW, "標準の順")
         assertEquals(listOf("ShotB.png", "ShotC.png", "ShotA.png"), shotOrder())
     }
 
@@ -846,7 +810,7 @@ class MainActivityTest {
         val cardTexts = allText(root)
         assertTrue(cardTexts.any { it.contains("report.pdf") })
         assertTrue(cardTexts.any { it == "大きな書類です" })
-        assertTrue(cardTexts.any { it == "B・1件ずつ確認" })
+        assertNotNull(findById(root, MainActivity.ID_CARD_PICK))
     }
 
     @Test
@@ -884,7 +848,7 @@ class MainActivityTest {
         assertTrue(cardTexts.any { it.contains("cache.dat") })
         assertTrue(cardTexts.any { it.contains("com.example.gone") })
         assertTrue(cardTexts.any { it.contains("かもしれません") })
-        assertTrue(cardTexts.any { it == "B・1件ずつ確認" })
+        assertNotNull(findById(root, MainActivity.ID_CARD_PICK))
     }
 
     @Test
@@ -1007,7 +971,7 @@ class MainActivityTest {
     @Test
     fun nowHeroIsTheScanButtonAndToolbarIsQuiet() {
         // H1/L7: the scan button is Now's first hero. The character
-        // is companion-scale (120dp, not the old 200dp), the hero
+        // stands on the tinted face above it (200dp at most), the hero
         // keeps its 64dp, and the toolbar no longer wears the full
         // primary band that out-shouted every screen's hero — its
         // title now sits in onSurface on a surface bar.
@@ -1024,7 +988,7 @@ class MainActivityTest {
         assertNotNull(character)
         assertTrue(
             "character is companion-scale, was ${character!!.height / density}dp",
-            character.height <= (130 * density).toInt(),
+            character.height <= (200 * density).toInt() + 1,
         )
         val scan = findById(root, MainActivity.ID_SCAN_BUTTON)
         assertNotNull(scan)
@@ -1033,7 +997,11 @@ class MainActivityTest {
             scan.height >= (64 * density).toInt() - 1,
         )
         // The companion accompanies from above; the hero follows it.
-        assertTrue(scan.top > character.top)
+        val bounds = { v: View ->
+            android.graphics.Rect(0, 0, v.width, v.height)
+                .also { (root as ViewGroup).offsetDescendantRectToMyCoords(v, it) }
+        }
+        assertTrue(bounds(scan).top >= bounds(character).bottom)
         val toolbar = findAll(root, MaterialToolbar::class.java)
             .first() as MaterialToolbar
         val titleView = findAll(toolbar, TextView::class.java)
@@ -1067,9 +1035,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun sortChipShowsCheckMarkOnSelected() {
-        // L1: the selected sort chip carries the M3 check mark, so
-        // the current order reads at a glance.
+    fun sortButtonNamesTheCurrentOrderAndMarksItInTheMenu() {
         grantMediaPermissions()
         Robolectric.buildContentProvider(FakeMediaProvider::class.java).create("media")
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -1079,12 +1045,22 @@ class MainActivityTest {
             allText(root).any { it.contains("スクショ") }
         }
         findByContentDescription(root, "スクショ")!!.performClick()
-        val chips = findAll(root, Chip::class.java).map { it as Chip }
-        val selected = chips.first { it.text.toString() == "標準の順" }
-        assertTrue(selected.isChecked)
-        assertTrue("selected sort chip must show its check mark", selected.isCheckedIconVisible)
-        val other = chips.first { it.text.toString() == "大きい順" }
-        assertFalse(other.isChecked)
+        val sort = findById(root, MainActivity.ID_SORT_ROW) as TextView
+        assertEquals("標準の順", sort.text.toString())
+        sort.performClick()
+        val menu = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu().menu
+        val checked = (0 until menu.size()).map { menu.getItem(it) }.filter { it.isChecked }
+        assertEquals(listOf("標準の順"), checked.map { it.title.toString() })
+        assertEquals("並び替え：標準の順", sort.contentDescription.toString())
+    }
+
+    /** Open the menu button [id] and pick the entry called [label]. */
+    private fun chooseFrom(root: View, id: Int, label: String) {
+        findById(root, id)!!.performClick()
+        val menu = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu().menu
+        val item = (0 until menu.size()).map { menu.getItem(it) }
+            .first { it.title.toString() == label }
+        menu.performIdentifierAction(item.itemId, 0)
     }
 
     // v0.16: this screen's cards live in a RecyclerView, which
@@ -1133,12 +1109,12 @@ class MainActivityTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun confirmSheetWarningIsAFrameNotAFilledArea() {
+    fun confirmSheetWarningIsNotAnAlarmArea() {
         // M2: the risky frame used to be FILLED with errorContainer
         // — the largest warning-colored area in the app. Rendered
         // pixels now: the errorContainer color is essentially
-        // absent (the frame is an outline; the heading is the
-        // darker error role, a different color).
+        // absent (the area wears the pale luggage yellow: stop and
+        // look, not an alarm).
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val risky = Candidate(
             "content://x/1", "movie.mp4", CandidateCategory.LARGE_VIDEO,
@@ -1171,7 +1147,7 @@ class MainActivityTest {
     fun storageFigureFreeableSliceHasShapeCues() {
         // M1: the freeable slice is distinguished by SHAPE, not hue
         // alone — striped in onTertiary over the tertiary fill.
-        // Rendered: the used part is one uniform primary; the
+        // Rendered: the used part is one uniform data color; the
         // freeable slice contains BOTH its fill and the stripe
         // color.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -1183,19 +1159,19 @@ class MainActivityTest {
         val figure = activity.buildStorageFigure(shares)
         val bar = findById(figure, MainActivity.ID_STORAGE_BAR) as StorageBarView
         val bitmap = drawToBitmap(bar, 1000, 60)
-        val primary = MaterialColors.getColor(activity, MaterialR.attr.colorPrimary, 0)
+        val used = MaterialColors.getColor(activity, MaterialR.attr.colorSecondary, 0)
         val tertiary = MaterialColors.getColor(activity, MaterialR.attr.colorTertiary, 0)
         val onTertiary = MaterialColors.getColor(activity, MaterialR.attr.colorOnTertiary, 0)
         // Used part (x 60..500 of the 0..620 used span): uniform.
-        var offPrimary = 0
+        var offUsed = 0
         var usedSamples = 0
         for (x in 60..500 step 20) {
             for (y in 10..50 step 10) {
                 usedSamples++
-                if (!colorClose(bitmap.getPixel(x, y), primary)) offPrimary++
+                if (!colorClose(bitmap.getPixel(x, y), used)) offUsed++
             }
         }
-        assertEquals("used part must be uniform primary", 0, offPrimary)
+        assertEquals("used part must be uniform", 0, offUsed)
         assertTrue(usedSamples > 0)
         // Freeable slice (x 548..614, inside the 540..620 span,
         // clear of the boundary gap line at ~540): both colors.
@@ -1322,7 +1298,7 @@ class MainActivityTest {
         // The first item of the default order is on screen.
         assertTrue(allText(root).any { it.contains("old_1.dat") })
         // Picking still works at scale: the confirm bar appears.
-        val pick = findButtonWithText(root, "選ぶ")
+        val pick = findById(root, MainActivity.ID_CARD_PICK)
         assertNotNull(pick)
         pick!!.performClick()
         layoutRoot(root)
@@ -1549,7 +1525,6 @@ class MainActivityTest {
         assertFalse(texts.any { it.contains("Screenshot_fav.png") })
         // Recent screenshot appears as Stage B with folder/date metadata.
         assertTrue(texts.any { it.contains("Screenshot_recent.png") })
-        assertTrue(texts.any { it == Tier.B.chipLabel })
         assertNotNull(findById(root, MainActivity.ID_CARD_META))
     }
 
@@ -1620,7 +1595,7 @@ class MainActivityTest {
         assertFalse(initialTexts.any { it.contains("tiny_sticker.png") })
         assertNotNull(findById(root, MainActivity.ID_FOLDER_FILTER_ROW))
 
-        findByContentDescription(root, "フォルダ絞り込み：Pictures/LINE")!!.performClick()
+        chooseFrom(root, MainActivity.ID_FOLDER_FILTER_ROW, "Pictures/LINE")
         layoutRoot(root)
         val filteredTexts = allText(root)
         assertTrue(filteredTexts.any { it.contains("line_photo.jpg") })
@@ -1644,13 +1619,13 @@ class MainActivityTest {
         val summary = findById(sheet, MainActivity.ID_CONFIRM_SUMMARY) as TextView?
         assertNotNull(summary)
         val text = summary!!.text.toString()
-        assertTrue(text.contains("選択中：2件（54 MB）"))
+        assertTrue(allText(sheet).any { it == "2件　54 MB" })
         assertTrue(text.contains("インストーラ 1件（50 MB）"))
         assertTrue(text.contains("スクショ 1件（4 MB）"))
     }
 
     @Test
-    fun detailShowsStageSummaryAndConfirmBarAllowsClearingSelection() {
+    fun detailShowsCheckSectionAndConfirmBarAllowsClearingSelection() {
         grantMediaPermissions()
         Robolectric.buildContentProvider(FakeDupMediaProvider::class.java).create("media")
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -1660,9 +1635,8 @@ class MainActivityTest {
         waitFor("scan to land on Detail") {
             allText(root).any { it.contains("重複（確認済み）") }
         }
-        val stageSummary = findById(root, MainActivity.ID_STAGE_SUMMARY) as TextView?
-        assertNotNull(stageSummary)
-        assertTrue(stageSummary!!.text.toString().contains("1件ずつ確認 2件"))
+        assertNotNull(findById(root, MainActivity.ID_CHECK_SECTION))
+        assertNotNull(findByContentDescription(root, "重複（確認済み）　2件"))
 
         findByContentDescription(root, "重複（確認済み）")!!.performClick()
         layoutRoot(root)

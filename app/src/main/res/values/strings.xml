@@ -5,8 +5,9 @@
     <string name="nav_home">ホーム</string>
     <string name="nav_candidates">候補</string>
     <string name="nav_trash">ゴミ箱</string>
+    <string name="back_to_candidates">候補に戻る</string>
 
-    <string name="intro_line">空けられそうなものを、一緒に見つけます</string>
+    <string name="intro_line">空けられそうなものを、\n一緒に見つけます</string>
     <string name="intro_body">このアプリは、写真や動画のなかから、空けられそうなものを探します。\n消すのは、あなたが確かめてからです。ゴミ箱へ移すだけで、すぐに消えません。\n中身は、この端末の中だけで見ます。外には送りません。</string>
     <string name="intro_next">次へ</string>
     <string name="intro_character">説明：空けられそうなものを見つける手伝いをします。まだ中は見ていません</string>
@@ -39,7 +40,6 @@
     <string name="scan_stopped">スキャンをやめたよ</string>
     <string name="cancel">キャンセル</string>
     <string name="pick_select">選ぶ</string>
-    <string name="pick_selected">選んだ（解除）</string>
     <string name="trash_candidate">ゴミ箱候補に入れる</string>
     <string name="trash_disabled_hint">上の警告にチェックを入れると押せます</string>
     <string name="escape_action">SSDにコピーして残す</string>
