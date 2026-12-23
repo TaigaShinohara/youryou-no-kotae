@@ -147,6 +147,10 @@ class DesignScreensTest {
                 "$name: 「${view.text}」 runs off the edge (${at[0]}..${at[0] + view.width} of ${root.width})",
                 at[0] >= 0 && at[0] + view.width <= root.width,
             )
+            assertTrue(
+                "$name: 「${view.text}」 is not in the app's typeface",
+                widthOf(view.typeface) in faces(activity),
+            )
             if (view is MaterialButton) {
                 assertTrue("$name: 「${view.text}」 is under 48dp", view.height >= (48 * density).toInt() - 1)
                 val lines = view.layout ?: continue
@@ -162,6 +166,21 @@ class DesignScreensTest {
             assertTrue("$name: 「${view.text}」 contrast $ratio", ratio >= 4.5)
         }
     }
+
+    /** Typeface objects of one font file need not be equal, but the
+     *  width of a Latin line tells this font from the system's. */
+    private fun faces(activity: Activity): List<Float> {
+        val family = activity.resources.getFont(R.font.zen_maru_gothic)
+        val widths = listOf(android.graphics.Typeface.NORMAL, android.graphics.Typeface.BOLD)
+            .map { widthOf(android.graphics.Typeface.create(family, it)) }
+        assertTrue(widthOf(android.graphics.Typeface.DEFAULT) !in widths)
+        assertTrue(widthOf(android.graphics.Typeface.DEFAULT_BOLD) !in widths)
+        return widths
+    }
+
+    private fun widthOf(face: android.graphics.Typeface?): Float =
+        android.graphics.Paint().apply { typeface = face; textSize = 100f }
+            .measureText("Wijmg 0123 MB")
 
     /** The nearest solid color painted behind [view]. */
     private fun backgroundOf(view: View, root: View): Int {

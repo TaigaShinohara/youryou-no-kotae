@@ -48,6 +48,14 @@
         <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
         <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
 
+        <!-- 部品が自分で持つ文字（下のタブ、メニュー、お知らせ）も同じ書体。 -->
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance_Youryou_M3_BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance_Youryou_M3_BodyMedium</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance_Youryou_M3_LabelLarge</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance_Youryou_M3_LabelMedium</item>
+
         <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance_Youryou_Small</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance_Youryou_Medium</item>
         <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance_Youryou_Large</item>
@@ -71,55 +79,93 @@
          ボタンの文字色は見出しと分け、塗りは onPrimary、静かなボタンは
          primary にする（見出しの色を載せると読めなくなる）。 -->
     <style name="TextAppearance_Youryou_HeadlineLarge">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">26sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_HeadlineMedium">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">28sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_HeadlineSmall">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">22sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_TitleLarge">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">18sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_TitleMedium">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">16sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_ButtonFilled">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">17sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnPrimary</item>
     </style>
     <style name="TextAppearance_Youryou_ButtonQuiet">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">15sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorPrimary</item>
     </style>
     <style name="TextAppearance_Youryou_BodyLarge">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">16sp</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_BodyMedium">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
     <style name="TextAppearance_Youryou_BodyMediumVariant">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
     </style>
     <style name="TextAppearance_Youryou_LabelLarge">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+    <style name="TextAppearance_Youryou_M3_BodyLarge" parent="TextAppearance.Material3.BodyLarge">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
+    </style>
+    <style name="TextAppearance_Youryou_M3_BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
+    </style>
+    <style name="TextAppearance_Youryou_M3_LabelLarge" parent="TextAppearance.Material3.LabelLarge">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
+    </style>
+    <style name="TextAppearance_Youryou_M3_LabelMedium" parent="TextAppearance.Material3.LabelMedium">
+        <item name="fontFamily">@font/zen_maru_gothic</item>
+        <item name="android:fontFamily">@font/zen_maru_gothic</item>
     </style>
 </resources>
