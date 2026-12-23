@@ -56,9 +56,15 @@
         <item name="textAppearanceLabelLarge">@style/TextAppearance_Youryou_M3_LabelLarge</item>
         <item name="textAppearanceLabelMedium">@style/TextAppearance_Youryou_M3_LabelMedium</item>
 
+        <item name="android:popupMenuStyle">@style/Widget_Youryou_PopupMenu</item>
+
         <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance_Youryou_Small</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance_Youryou_Medium</item>
         <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance_Youryou_Large</item>
+    </style>
+
+    <style name="Widget_Youryou_PopupMenu" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/menu_background</item>
     </style>
 
     <!-- 角丸：小さな面 12dp、行・カード 20dp、大きな面 28dp。 -->

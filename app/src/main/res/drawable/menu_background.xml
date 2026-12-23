@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- メニューの面。暗いテーマでは影が見えないので、背景より明るい色で分ける。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/md_surface_bright" />
+    <corners android:radius="@dimen/radius_small" />
+</shape>
