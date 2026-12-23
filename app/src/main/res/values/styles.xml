@@ -56,6 +56,9 @@
         <item name="textAppearanceLabelLarge">@style/TextAppearance_Youryou_M3_LabelLarge</item>
         <item name="textAppearanceLabelMedium">@style/TextAppearance_Youryou_M3_LabelMedium</item>
 
+        <!-- 起動画面でもアイコンの地を残す。省かれると輪の白が抜ける。Android 12 以上。 -->
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/launcher_background</item>
+
         <item name="android:popupMenuStyle">@style/Widget_Youryou_PopupMenu</item>
 
         <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance_Youryou_Small</item>
