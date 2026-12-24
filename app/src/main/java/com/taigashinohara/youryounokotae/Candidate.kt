@@ -272,6 +272,12 @@ object CandidateLogic {
     fun activeItems(all: List<Candidate>, keptUris: Set<String>): List<Candidate> =
         all.filter { it.uriString !in keptUris }
 
+    /** What is still the person's to decide, and so the character's
+     *  luggage: not kept, and not the original of a duplicate set
+     *  (which stays by rule). */
+    fun undecided(all: List<Candidate>, keptUris: Set<String>): List<Candidate> =
+        all.filter { it.uriString !in keptUris && !it.isDupOriginal }
+
     /** Items the user decided to keep. They live in their own list at
      *  the end of Detail, visibly marked, instead of silently
      *  reappearing among undecided candidates (UX-05). */
@@ -566,11 +572,14 @@ object CandidateLogic {
      *  noise that trains the user to ignore the true ones. The
      *  copy's existence is the app's own verified record
      *  (EscapeRecords), not a scan guess. safe() is the exact
-     *  complement, so every item is in exactly one of the two. */
-    fun risky(items: List<Candidate>): List<Candidate> =
-        items.filter { it.backup.requiresCheck && !it.escapedVerified }
-    fun safe(items: List<Candidate>): List<Candidate> =
-        items.filter { !it.backup.requiresCheck || it.escapedVerified }
+     *  complement, so every item is in exactly one of the two.
+     *  Kinds with no backup concept (screenshots, installers) are not
+     *  risky while their backup is merely unknown: omakase moves them
+     *  without a warning, and picking them by hand is no riskier. */
+    fun risky(items: List<Candidate>): List<Candidate> = items.filter(::isRisky)
+    fun safe(items: List<Candidate>): List<Candidate> = items.filterNot(::isRisky)
+    private fun isRisky(c: Candidate): Boolean =
+        c.backup.requiresCheck && showsBackupChip(c) && !c.escapedVerified
 
     /** The manual confirm action is allowed only when there is nothing
      *  risky, or the user checked the warning, or the risky items were
@@ -624,7 +633,9 @@ object ScopeLogic {
         canSeeVideos: Boolean,
         canSeeDownloads: Boolean,
         canSeeFiles: Boolean = false,
+        onlyPicked: Boolean = false,
     ): String {
+        if (onlyPicked) return "見えている範囲：選んだ写真と動画だけ"
         val parts = mutableListOf<String>()
         if (canSeeImages) parts += "写真"
         if (canSeeVideos) parts += "動画"
