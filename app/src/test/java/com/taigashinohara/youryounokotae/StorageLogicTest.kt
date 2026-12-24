@@ -78,7 +78,7 @@ class StorageLogicTest {
             freeableBytes = 8_000_000_000L,
         )!!
         val caption = StorageLogic.storageCaption(s)
-        assertEquals("使用中 62.0 GB / 全体 100.0 GB　おまかせで空けられる分 約8.0 GB", caption)
+        assertEquals("使用中 62.0 GB / 全体 100.0 GB　おまかせできる分 約8.0 GB", caption)
         assertFalse(caption.contains("%"))
         assertFalse(caption.contains("パーセント"))
     }
@@ -103,7 +103,7 @@ class StorageLogicTest {
             freeableBytes = 12_000_000L,
         )!!
         assertEquals(
-            "使用中 900 MB / 全体 16.0 GB　おまかせで空けられる分 約12 MB",
+            "使用中 900 MB / 全体 16.0 GB　おまかせできる分 約12 MB",
             StorageLogic.storageCaption(s),
         )
     }
@@ -118,7 +118,7 @@ class StorageLogicTest {
             freeableBytes = 8_000_000_000L,
         )!!
         val desc = StorageLogic.storageDescription(s)
-        assertEquals("ストレージ：使用中62.0 GB（全体100.0 GB）、おまかせで空けられる分は約8.0 GB", desc)
+        assertEquals("ストレージ：使用中62.0 GB（全体100.0 GB）、おまかせできる分は約8.0 GB", desc)
         assertFalse(desc.contains("パーセント"))
         val noFreeable = StorageLogic.shares(100_000_000_000L, 40_000_000_000L, 0L)!!
         assertEquals(

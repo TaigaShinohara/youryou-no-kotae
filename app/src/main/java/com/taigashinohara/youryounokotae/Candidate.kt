@@ -545,7 +545,7 @@ object CandidateLogic {
             return "最近のスクショ（${RECENT_SCREENSHOT_DAYS}日以内）は、1件ずつ確認してね"
         }
         if (allMedia) return "写真と動画は、ここでは動かさないよ"
-        return "おまかせで空けられるものは、今はないよ"
+        return "おまかせできるものは、今はないよ"
     }
 
     /**

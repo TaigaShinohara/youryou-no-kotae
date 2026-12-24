@@ -108,6 +108,13 @@
 
     <string name="freed_empty_hint">まだありません。ホームでスキャンして、候補をゴミ箱へ移すと、ここに残ります。</string>
     <string name="freed_auto_delete">約30日で自動的に消えます</string>
+    <string name="empty_trash_how">空き容量を増やすには、端末の設定の「ストレージ」から「ゴミ箱」を空にします。空にしたものは戻せません。</string>
+    <string name="open_storage_settings">端末の設定を開く</string>
+    <string name="restore_all">%1$d件をまとめて復元</string>
+    <string name="last_move">%1$d件をゴミ箱へ移したよ。空き容量は、ゴミ箱を空にすると増えるよ</string>
+    <string name="undo_move">元に戻す</string>
+    <string name="see_trash">ゴミ箱を見る</string>
+    <string name="undo_gone">もうゴミ箱にはありません</string>
     <string name="scan_stopped">スキャンをやめたよ</string>
     <string name="cancel">キャンセル</string>
     <string name="pick_select">選ぶ</string>

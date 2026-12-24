@@ -86,7 +86,7 @@ object StorageLogic {
         val base = "使用中 ${CandidateLogic.formatSize(shares.usedBytes)}" +
             " / 全体 ${CandidateLogic.formatSize(shares.totalBytes)}"
         return if (shares.freeableBytes > 0) {
-            "$base　おまかせで空けられる分 約${CandidateLogic.formatSize(shares.freeableBytes)}"
+            "$base　おまかせできる分 約${CandidateLogic.formatSize(shares.freeableBytes)}"
         } else {
             base
         }
@@ -99,7 +99,7 @@ object StorageLogic {
         val base = "ストレージ：使用中${CandidateLogic.formatSize(shares.usedBytes)}" +
             "（全体${CandidateLogic.formatSize(shares.totalBytes)}）"
         return if (shares.freeableBytes > 0) {
-            "$base、おまかせで空けられる分は約${CandidateLogic.formatSize(shares.freeableBytes)}"
+            "$base、おまかせできる分は約${CandidateLogic.formatSize(shares.freeableBytes)}"
         } else {
             base
         }
