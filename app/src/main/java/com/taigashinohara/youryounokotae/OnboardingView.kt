@@ -311,9 +311,8 @@ class OnboardingView(
             }
         }
         IntroPage.OMAKASE -> {
-            val tiles = listOf(
-                R.drawable.ic_kind_screenshot, R.drawable.ic_kind_installer, R.drawable.ic_kind_download,
-            ).map { tile(it, MainActivity.Tile.PACKED, 56) }
+            // Screenshots only: the one kind omakase can really move.
+            val tiles = List(3) { tile(R.drawable.ic_kind_screenshot, MainActivity.Tile.PACKED, 56) }
             val done = ImageView(host).apply { setImageResource(R.drawable.ic_pick_on) }
             val bundle = row(*tiles.map { sized(it, 56) }.toTypedArray()).apply {
                 background = card()
@@ -356,7 +355,7 @@ class OnboardingView(
         ) { mock ->
             listOf(
                 Triple(R.drawable.ic_kind_screenshot, MainActivity.Tile.PACKED, R.string.intro_mock_screenshot),
-                Triple(R.drawable.ic_kind_installer, MainActivity.Tile.PACKED, R.string.intro_mock_installer),
+                Triple(R.drawable.ic_kind_image, MainActivity.Tile.CHECK, R.string.intro_mock_photo),
                 Triple(R.drawable.ic_kind_video, MainActivity.Tile.CHECK, R.string.intro_mock_video),
             ).mapIndexed { i, (icon, kind, name) ->
                 val line = LinearLayout(host).apply {
@@ -494,7 +493,7 @@ class OnboardingView(
         val tiles = LinearLayout(host).apply { gravity = Gravity.CENTER }
         listOf(
             R.drawable.ic_kind_image to false, R.drawable.ic_kind_screenshot to true,
-            R.drawable.ic_kind_video to false, R.drawable.ic_kind_installer to true,
+            R.drawable.ic_kind_video to false, R.drawable.ic_kind_screenshot to true,
         ).forEach { (icon, free) ->
             val cell = FrameLayout(host)
             cell.addView(tile(icon, MainActivity.Tile.PLAIN, 48), FrameLayout.LayoutParams(MATCH, MATCH))

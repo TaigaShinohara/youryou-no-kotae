@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.Manifest
+import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.SpannableStringBuilder
@@ -327,6 +329,7 @@ class MainActivity : AppCompatActivity() {
         const val ID_INTRO_CHOICE_FEAR = 1051
         const val ID_INTRO_CHOICE_EFFORT = 1052
         const val ID_INTRO_CHOICE_UNSURE = 1053
+        const val ID_OPEN_FILES_BUTTON = 1054
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -2698,17 +2701,18 @@ class MainActivity : AppCompatActivity() {
         }
         fun inset() = wrapWrap().apply { marginStart = dp(12); marginEnd = dp(12) }
         box.addView(styledText(headerText, R.style.TextAppearance_Youryou_TitleMedium), inset())
-        if (group.verified && group.copies.isNotEmpty()) {
-            val allCopiesSelected = group.copies.all { selected.containsKey(it.uriString) }
+        val copies = group.copies.filter { it.trashable }
+        if (group.verified && copies.isNotEmpty()) {
+            val allCopiesSelected = copies.all { selected.containsKey(it.uriString) }
             val toggle = linkButton(
                 if (allCopiesSelected) "コピー側の選択を外す" else "コピー側をまとめて選ぶ"
             ).apply {
                 id = ID_DUP_GROUP_SELECT
                 setOnClickListener {
                     if (allCopiesSelected) {
-                        for (copy in group.copies) selected.remove(copy.uriString)
+                        for (copy in copies) selected.remove(copy.uriString)
                     } else {
-                        for (copy in group.copies) selected[copy.uriString] = copy
+                        for (copy in copies) selected[copy.uriString] = copy
                     }
                     onSelectionChanged()
                 }
@@ -2845,7 +2849,7 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(panel)
         val nowSec = System.currentTimeMillis() / 1000
         val urgentTrashed = trashed.filter {
-            CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
+            it.trashable && CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
         }
         if (urgentTrashed.size >= 2) {
             val restoreUrgent = outlinedButton("期限が近い${urgentTrashed.size}件をまとめて復元").apply {
@@ -2898,10 +2902,14 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
-        texts.addView(
-            linkButton("復元").apply { setOnClickListener { launchUntrash(listOf(c)) } },
-            wrapWrap(),
-        )
+        if (c.trashable) {
+            texts.addView(
+                linkButton("復元").apply { setOnClickListener { launchUntrash(listOf(c)) } },
+                wrapWrap(),
+            )
+        } else {
+            texts.addView(noteText(getString(R.string.not_restorable)))
+        }
         val thumb = thumbView(c, 88).apply {
             id = ID_TRASH_THUMB
             contentDescription = "ゴミ箱の中：${c.name}"
@@ -3040,6 +3048,7 @@ class MainActivity : AppCompatActivity() {
         if (c.escapedVerified) texts.addView(noteText("✓ SSDにコピー済み"))
         metaLine(c)?.let { texts.addView(it) }
         texts.addView(noteText(c.reason))
+        if (!c.trashable) texts.addView(noteText(getString(R.string.not_movable)))
         val keep = linkButton(if (isKept) "もどす" else "残す").apply {
             setOnClickListener {
                 if (isKept) unmarkKept(c.uriString) else markKept(c.uriString)
@@ -3055,8 +3064,9 @@ class MainActivity : AppCompatActivity() {
                 setColor(resColor(R.color.selected_row))
             }
         }
-        // The original is not offered for the trash.
-        if (!c.isDupOriginal) {
+        // The original is not offered for the trash, nor is a file that
+        // Android would refuse to move.
+        if (!c.isDupOriginal && c.trashable) {
             val pick = AppCompatCheckBox(this).apply {
                 id = ID_CARD_PICK
                 background = null
@@ -3406,7 +3416,14 @@ class MainActivity : AppCompatActivity() {
         col.addView(noteText(c.reason))
         // One filled action, the others step down. The original of a
         // verified set is not offered for the trash.
-        if (!c.isDupOriginal) {
+        if (!c.trashable) {
+            col.addView(noteText(getString(R.string.not_movable_why)))
+            val files = filledButton(getString(R.string.open_files_app)).apply {
+                id = ID_OPEN_FILES_BUTTON
+                setOnClickListener { openFilesApp(c.relativePath) }
+            }
+            col.addView(files, matchWrap().apply { topMargin = dp(16) })
+        } else if (!c.isDupOriginal) {
             val trash = filledButton(getString(R.string.trash_candidate)).apply {
                 setOnClickListener {
                     previewDialog?.dismiss()
@@ -3433,6 +3450,26 @@ class MainActivity : AppCompatActivity() {
         }
         col.addView(keep, matchWrap())
         return ScrollView(this).apply { addView(col) }
+    }
+
+    /** The way on for a file this app cannot move: its folder in the
+     *  device's own files app, where it can be opened or deleted. */
+    private fun openFilesApp(relativePath: String) {
+        val folder = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:" + CandidateLogic.formatFolder(relativePath),
+        )
+        val open = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR)
+        try {
+            startActivity(open)
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+            } catch (e2: Exception) {
+                showSnack(getString(R.string.files_app_failed))
+            }
+        }
     }
 
     private fun showPreview(c: Candidate, isKept: Boolean, onChanged: () -> Unit) {

@@ -33,7 +33,7 @@
     <string name="intro_restore_sub">すぐには消しません。ゴミ箱へ移すだけです。</string>
     <string name="intro_restore_art">スクショが、ゴミ箱から戻ってくる図</string>
     <string name="intro_omakase">迷わないものは、\nまとめて任せる</string>
-    <string name="intro_omakase_sub">スクショや、使い終わったインストーラなどです。</string>
+    <string name="intro_omakase_sub">時間がたったスクショなどです。</string>
     <string name="intro_omakase_art">手放せそうなものが、1つにまとまった図</string>
     <string name="intro_step_scan">スキャンする</string>
     <string name="intro_step_scan_spoken">使い方の1つめ。スキャンする</string>
@@ -42,13 +42,13 @@
     <string name="intro_step_look">候補を見る</string>
     <string name="intro_step_look_spoken">使い方の2つめ。候補を見る</string>
     <string name="intro_step_look_sub">手放せそうなものが、種類ごとに並びます。</string>
-    <string name="intro_step_look_art">スクショ、インストーラ、大きな動画が並んだ一覧</string>
+    <string name="intro_step_look_art">スクショ、大きな写真、大きな動画が並んだ一覧</string>
     <string name="intro_step_trash">ゴミ箱へ移す</string>
     <string name="intro_step_trash_spoken">使い方の3つめ。ゴミ箱へ移す</string>
     <string name="intro_step_trash_sub">空きが増えるのは、ゴミ箱を空にした後です。</string>
     <string name="intro_step_trash_art">スクショが、ゴミ箱に入る図</string>
     <string name="intro_mock_screenshot">スクショ</string>
-    <string name="intro_mock_installer">インストーラ</string>
+    <string name="intro_mock_photo">大きな写真</string>
     <string name="intro_mock_video">大きな動画</string>
     <string name="intro_try">試しに、\n1つ手放してみる</string>
     <string name="intro_try_sample">見本のスクショ</string>
@@ -113,5 +113,10 @@
     <string name="pick_select">選ぶ</string>
     <string name="trash_candidate">ゴミ箱候補に入れる</string>
     <string name="trash_disabled_hint">上の警告にチェックを入れると押せます</string>
+    <string name="not_movable">このアプリからは移せません</string>
+    <string name="not_movable_why">写真と動画のほかは、Android の決まりで、このアプリからゴミ箱へ移せません。ファイルアプリで確かめられます。</string>
+    <string name="not_restorable">このアプリからは復元できません</string>
+    <string name="open_files_app">ファイルアプリで開く</string>
+    <string name="files_app_failed">ファイルアプリを開けませんでした</string>
     <string name="escape_action">SSDにコピーして残す</string>
 </resources>

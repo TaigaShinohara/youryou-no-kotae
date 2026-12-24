@@ -99,6 +99,11 @@ data class Candidate(
      *  demoted to stage B so newly captured screenshots (tickets,
      *  receipts, temporary notes) are never swept by omakase. */
     val isRecentScreenshot: Boolean = false,
+    /** Whether Android accepts this item in a trash request. Only rows
+     *  of the image and video collections are accepted; one document or
+     *  installer among them makes the OS refuse the WHOLE request, so
+     *  an item that is not movable is never offered for the trash. */
+    val trashable: Boolean = true,
 ) {
     /**
      * Ordering tier inside a list (kept from concept v2): safer / easier
@@ -117,19 +122,19 @@ data class Candidate(
 
     /**
      * Concept-v3 stage. A covers the kinds that are fine in principle:
-     * installers, screenshots and old downloads — kinds with no backup
-     * concept. Everything else is B: photos and videos (whatever their
-     * backup state), duplicates whose contents are unverified, and —
-     * as a hard override — anything positively known to have NO backup,
-     * whatever its kind.
+     * installers and screenshots — kinds with no backup concept.
+     * Everything else is B: photos and videos (whatever their backup
+     * state), duplicates, and old downloads — age alone does not tell a
+     * contract from a leftover. Hard overrides to B: anything positively
+     * known to have NO backup, and anything Android will not move.
      */
     val tier: Tier
         get() = when {
+            !trashable -> Tier.B
             backup == BackupStatus.NONE -> Tier.B
             isRecentScreenshot -> Tier.B
             category == CandidateCategory.INSTALLER ||
-                category == CandidateCategory.SCREENSHOT ||
-                category == CandidateCategory.OLD_DOWNLOAD -> Tier.A
+                category == CandidateCategory.SCREENSHOT -> Tier.A
             else -> Tier.B
         }
 
