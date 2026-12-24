@@ -330,6 +330,14 @@ class MainActivity : AppCompatActivity() {
         const val ID_INTRO_CHOICE_EFFORT = 1052
         const val ID_INTRO_CHOICE_UNSURE = 1053
         const val ID_OPEN_FILES_BUTTON = 1054
+        const val ID_LAST_MOVE = 1055
+        const val ID_UNDO_MOVE = 1056
+        const val ID_SEE_TRASH = 1057
+        const val ID_RESTORE_ALL_BUTTON = 1058
+        const val ID_OPEN_STORAGE_SETTINGS = 1059
+        /** The most items one restore asks for: the whole list of URIs
+         *  travels to the OS in one call, and that has a size limit. */
+        const val RESTORE_MAX = 2000
         private const val REQ_PERMISSIONS = 2001
         /** Set once the media permission has been requested; with the
          *  OS's rationale flag it tells 「永久拒否」 from 「まだ一度も」 (F1). */
@@ -435,6 +443,13 @@ class MainActivity : AppCompatActivity() {
     /** Bytes of the trash move currently waiting on the OS dialog;
      *  added to the cumulative counter only when approved (UX-01). */
     private var pendingTrashBytes: Long = 0L
+    /** The items of that same move, and of the last approved one. The
+     *  last move can be taken back in one step, as it was made in one. */
+    private var pendingMove: List<Candidate> = emptyList()
+    private var lastMove: List<Candidate> = emptyList()
+    private var pendingRestore: List<Candidate> = emptyList()
+    /** The trash may have been emptied while the settings were open. */
+    private var trashMayHaveChanged = false
 
     // The scanning screen's live parts (v0.16): non-null only while
     // that screen is up. Progress events arrive from the scan's
@@ -618,6 +633,8 @@ class MainActivity : AppCompatActivity() {
                 requestCode == REQ_UNTRASH
             ) {
                 pendingTrashBytes = 0L
+                pendingMove = emptyList()
+                pendingRestore = emptyList()
                 showSnack("やめておいたよ")
             }
             return
@@ -626,29 +643,81 @@ class MainActivity : AppCompatActivity() {
             REQ_OMAKASE -> {
                 addTrashedByApp(pendingTrashBytes)
                 pendingTrashBytes = 0L
+                keepLastMove()
                 selected.clear()
                 reloadCandidates()
+                // The result stays on Now (lastMoveCard) instead of
+                // passing by in a Snackbar.
                 showNow()
-                // The result of omakase is one calm line (FLOW_v2). It says
-                // what happened, not what it freed: the items are in the
-                // OS trash for about 30 days, so the device's free space
-                // only grows once that trash is emptied (H1, SPEC/CONCEPT v3).
-                showSnack("ゴミ箱へ移したよ。空き容量は、ゴミ箱を空にすると増えるよ", long = true)
             }
             REQ_TRASH -> {
                 addTrashedByApp(pendingTrashBytes)
                 pendingTrashBytes = 0L
+                keepLastMove()
                 selected.clear()
                 reloadCandidates()
                 showDetail()
-                showSnack("ゴミ箱へ入れました")
+                showSnack("ゴミ箱へ入れました", long = true, undo = lastMove.isNotEmpty())
             }
             REQ_UNTRASH -> {
+                val restored = pendingRestore.map { it.uriString }.toSet()
+                pendingRestore = emptyList()
+                lastMove = lastMove.filter { it.uriString !in restored }
                 reloadCandidates()
-                showFreed()
+                // Back where the restore was asked for.
+                when (navBar.selectedItemId) {
+                    ID_NAV_NOW -> showNow()
+                    ID_NAV_DETAIL -> showDetail()
+                    else -> showFreed()
+                }
                 showSnack("復元しました")
             }
         }
+    }
+
+    private fun keepLastMove() {
+        lastMove = pendingMove
+        pendingMove = emptyList()
+    }
+
+    /** Take the last move back in one step. Only what is still in the
+     *  trash is asked for: it may have been emptied or restored since. */
+    private fun undoLastMove() {
+        val moved = lastMove.map { it.uriString }.toSet()
+        val load = try {
+            MediaStoreRepository(contentResolver).loadTrashedLoad()
+        } catch (e: Exception) { null }
+        val still = load?.candidates.orEmpty().filter { it.trashable && it.uriString in moved }
+        if (still.isNotEmpty()) {
+            launchUntrash(still)
+        } else if (load == null || load.failedRanges.isNotEmpty()) {
+            showErrorSnack(ErrorKind.TRASH_LIST_FAILED) { undoLastMove() }
+        } else {
+            lastMove = emptyList()
+            if (navBar.selectedItemId == ID_NAV_NOW) showNow()
+            showSnack(getString(R.string.undo_gone))
+        }
+    }
+
+    /** What the last move did, on Now until the next scan: what happened,
+     *  what it did not do yet, the way back and the way on. */
+    private fun lastMoveCard(): View {
+        val box = LinearLayout(this).apply {
+            id = ID_LAST_MOVE
+            orientation = LinearLayout.VERTICAL
+        }
+        box.addView(bodyText(getString(R.string.last_move, lastMove.size)))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(linkButton(getString(R.string.undo_move)).apply {
+            id = ID_UNDO_MOVE
+            setOnClickListener { undoLastMove() }
+        }, wrapWrap().apply { marginEnd = dp(16) })
+        actions.addView(linkButton(getString(R.string.see_trash)).apply {
+            id = ID_SEE_TRASH
+            setOnClickListener { showFreed() }
+        }, wrapWrap())
+        box.addView(actions, matchWrap())
+        return box
     }
 
     /** The Freed screen's cumulative counter writer (UX-01): every
@@ -694,13 +763,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSnack(text: String, long: Boolean = false) {
+    private fun showSnack(text: String, long: Boolean = false, undo: Boolean = false) {
         // H3: anchor above the bottom navigation so the message is
         // not hidden behind it.
         Snackbar.make(
             contentBox, text,
             if (long) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT,
-        ).setAnchorView(navBar).show()
+        ).setAnchorView(navBar).apply {
+            if (undo) setAction(R.string.undo_move) { undoLastMove() }
+        }.show()
     }
 
     /**
@@ -1087,6 +1158,10 @@ class MainActivity : AppCompatActivity() {
             }
             Front.OTHER -> Unit
         }
+        if (trashMayHaveChanged) {
+            trashMayHaveChanged = false
+            if (navBar.selectedItemId == ID_NAV_FREED) showFreed()
+        }
         val wideNow = hasWideAccess()
         if (renderedWideAccess != null && renderedWideAccess != wideNow &&
             ::navBar.isInitialized && navBar.selectedItemId == ID_NAV_NOW && !scanning
@@ -1189,6 +1264,7 @@ class MainActivity : AppCompatActivity() {
                 unusedLoaded = true
                 dropOriginalSelections()
                 hasScanned = true
+                lastMove = emptyList()
                 showDetail()
                 if (verdict == LoadVerdict.PARTIAL) {
                     // What was read is real and shown; what could
@@ -2014,6 +2090,9 @@ class MainActivity : AppCompatActivity() {
         }
         setTopBar(getString(R.string.app_name), tinted = true)
         val col = column()
+        if (lastMove.isNotEmpty()) {
+            col.addView(lastMoveCard(), matchWrap().apply { bottomMargin = dp(16) })
+        }
         val scan = filledButton(getString(R.string.scan_action), hero = true).apply {
             id = ID_SCAN_BUTTON
             setOnClickListener { startScan() }
@@ -2171,7 +2250,7 @@ class MainActivity : AppCompatActivity() {
         if (packed.isNotEmpty()) {
             setTopBar("おまかせできるもの", tinted = true)
             addCategoryRows(panel, packed, safe = true)
-            val omakase = filledButton("おまかせで空ける").apply {
+            val omakase = filledButton("おまかせでゴミ箱へ").apply {
                 id = ID_OMAKASE_BUTTON
                 setOnClickListener { showOmakaseSheet() }
             }
@@ -2845,19 +2924,37 @@ class MainActivity : AppCompatActivity() {
             panel.addView(noteText(getString(R.string.freed_empty_hint)))
         } else if (!trashUnreadable && trashed.isNotEmpty()) {
             panel.addView(noteText(getString(R.string.freed_auto_delete)))
+            // The last step to more free space. The app never empties
+            // the trash itself; it says where, and opens that place.
+            panel.addView(noteText(getString(R.string.empty_trash_how)))
+            panel.addView(linkButton(getString(R.string.open_storage_settings)).apply {
+                id = ID_OPEN_STORAGE_SETTINGS
+                setOnClickListener { openStorageSettings() }
+            }, wrapWrap())
         }
         rootLayout.addView(panel)
         val nowSec = System.currentTimeMillis() / 1000
-        val urgentTrashed = trashed.filter {
-            it.trashable && CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
+        val restorable = trashed.filter { it.trashable }.take(RESTORE_MAX)
+        val urgentTrashed = restorable.filter {
+            CandidateLogic.isTrashExpiringSoon(it.dateExpiresSec, nowSec)
         }
-        if (urgentTrashed.size >= 2) {
+        if (urgentTrashed.size >= 2 && urgentTrashed.size < restorable.size) {
             val restoreUrgent = outlinedButton("期限が近い${urgentTrashed.size}件をまとめて復元").apply {
                 id = ID_RESTORE_URGENT_BUTTON
                 setOnClickListener { launchUntrash(urgentTrashed) }
             }
             rootLayout.addView(
                 restoreUrgent,
+                screenInset().apply { topMargin = dp(12) },
+            )
+        }
+        // Moved together, restored together.
+        if (restorable.size >= 2) {
+            rootLayout.addView(
+                outlinedButton(getString(R.string.restore_all, restorable.size)).apply {
+                    id = ID_RESTORE_ALL_BUTTON
+                    setOnClickListener { launchUntrash(restorable) }
+                },
                 screenInset().apply { topMargin = dp(12) },
             )
         }
@@ -2880,6 +2977,15 @@ class MainActivity : AppCompatActivity() {
             showErrorSnack(ErrorKind.TRASH_LIST_FAILED) { showFreed() }
         } else if (trashVerdict == LoadVerdict.PARTIAL) {
             showErrorSnack(ErrorKind.TRASH_LIST_PARTIAL)
+        }
+    }
+
+    private fun openStorageSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+            trashMayHaveChanged = true
+        } catch (e: Exception) {
+            showSnack("設定画面を開けませんでした")
         }
     }
 
@@ -3167,9 +3273,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(24), 0, dp(24), dp(24))
         }
         // One short line so the OS dialog never feels sudden (v0.7):
-        // after [空ける], Android's own confirmation screen appears.
+        // after the button, Android's own confirmation screen appears.
         actions.addView(noteText("このあと Android の確認画面が出ます"), matchWrap().apply { bottomMargin = dp(8) })
-        val go = filledButton("空ける")
+        val go = filledButton("ゴミ箱へ移す")
         go.setOnClickListener {
             omakaseDialog?.dismiss()
             launchOmakase(targets)
@@ -3526,11 +3632,13 @@ class MainActivity : AppCompatActivity() {
         // nothing, and says so; the picks stay picked, so the
         // user can simply decide again.
         pendingTrashBytes = items.sumOf { it.sizeBytes }
+        pendingMove = items
         try {
             val pending = MediaStore.createTrashRequest(contentResolver, urisOf(items), true)
             startIntentSenderForResult(pending.intentSender, REQ_TRASH, null, 0, 0, 0)
         } catch (e: Exception) {
             pendingTrashBytes = 0L
+            pendingMove = emptyList()
             showErrorSnack(ErrorKind.TRASH_FAILED)
         }
     }
@@ -3542,11 +3650,13 @@ class MainActivity : AppCompatActivity() {
         // Guarded like launchTrash (v0.18): a failed launch moves
         // nothing, counts nothing, and says so.
         pendingTrashBytes = items.sumOf { it.sizeBytes }
+        pendingMove = items
         try {
             val pending = MediaStore.createTrashRequest(contentResolver, urisOf(items), true)
             startIntentSenderForResult(pending.intentSender, REQ_OMAKASE, null, 0, 0, 0)
         } catch (e: Exception) {
             pendingTrashBytes = 0L
+            pendingMove = emptyList()
             showErrorSnack(ErrorKind.TRASH_FAILED)
         }
     }
@@ -3556,10 +3666,12 @@ class MainActivity : AppCompatActivity() {
         // Guarded like the trash launchers (v0.18): a failed
         // launch restores nothing and says so — the items stay
         // in the trash, which the notice says too.
+        pendingRestore = items
         try {
             val pending = MediaStore.createTrashRequest(contentResolver, urisOf(items), false)
             startIntentSenderForResult(pending.intentSender, REQ_UNTRASH, null, 0, 0, 0)
         } catch (e: Exception) {
+            pendingRestore = emptyList()
             showErrorSnack(ErrorKind.UNTRASH_FAILED)
         }
     }

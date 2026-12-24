@@ -250,7 +250,7 @@ class CandidateLogicTest {
         // A stage-A kind forced to B by a positively missing backup.
         val shotNone = cand("s2.png", 10, BackupStatus.NONE, CandidateCategory.SCREENSHOT)
         assertEquals(
-            "おまかせで空けられるものは、今はないよ",
+            "おまかせできるものは、今はないよ",
             CandidateLogic.omakaseEmptyLine(listOf(shotNone), emptySet()),
         )
     }

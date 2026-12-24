@@ -147,7 +147,7 @@ class MainActivityTest {
         // is not on Now anymore — it lives at the top of Detail.
         assertTrue(nowTexts.any { it.contains("まだ見ていないよ") })
         assertTrue(findById(root, MainActivity.ID_SCAN_BUTTON) != null)
-        assertFalse(nowTexts.any { it.contains("おまかせで空ける") })
+        assertFalse(nowTexts.any { it.contains("おまかせでゴミ箱へ") })
         // MINIMAL_AUDIT_v2 (noise #1): no 「詳細を見る」 button — the
         // bottom navigation's 詳細 item is the one canonical path.
         assertFalse(nowTexts.any { it.contains("詳細を見る") })
@@ -285,7 +285,7 @@ class MainActivityTest {
         val texts = allText(sheet)
         // The total first: count + size, then the action.
         assertTrue(texts.any { it.contains("2件") })
-        assertTrue(texts.any { it == "空ける" })
+        assertTrue(texts.any { it == "ゴミ箱へ移す" })
         // UX-03(b): the per-kind breakdown is on the sheet.
         assertTrue(texts.any { it.contains("インストーラ　1件") })
         assertTrue(texts.any { it.contains("スクショ　1件") })
@@ -374,7 +374,7 @@ class MainActivityTest {
         assertEquals(0.08, bar.shares!!.freeableRatio, 1e-9)
         val texts = allText(figure)
         assertTrue(texts.any { it.contains("使用中 62.0 GB / 全体 100.0 GB") })
-        assertTrue(texts.any { it.contains("空けられる分 約8.0 GB") })
+        assertTrue(texts.any { it.contains("おまかせできる分 約8.0 GB") })
         // No percent survives in the figure's visible text.
         assertFalse(texts.any { it.contains("%") })
         // The bar carries the same GB facts for accessibility.
@@ -394,7 +394,7 @@ class MainActivityTest {
         )!!
         val texts = allText(activity.buildStorageFigure(shares))
         assertTrue(texts.any { it.contains("使用中 40.0 GB / 全体 100.0 GB") })
-        assertFalse(texts.any { it.contains("空けられる分") })
+        assertFalse(texts.any { it.contains("おまかせできる分") })
         assertFalse(texts.any { it.contains("%") })
     }
 
