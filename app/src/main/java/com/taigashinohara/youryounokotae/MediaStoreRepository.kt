@@ -69,7 +69,9 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
         fun trashedCandidates(
             images: List<RawItem>, videos: List<RawItem>, downloads: List<RawItem>,
         ): List<Candidate> {
-            fun map(item: RawItem, category: CandidateCategory) = Candidate(
+            fun map(
+                item: RawItem, category: CandidateCategory, trashable: Boolean = true,
+            ) = Candidate(
                 uriString = item.uri.toString(),
                 name = item.name,
                 category = category,
@@ -79,6 +81,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                 reason = "ゴミ箱の中",
                 relativePath = item.path,
                 dateExpiresSec = item.dateExpiresSec,
+                trashable = trashable,
             )
             val out = ArrayList<Candidate>(images.size + videos.size + downloads.size)
             for (item in images) out += map(item, CandidateCategory.LARGE_PHOTO)
@@ -89,6 +92,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     if (item.name.endsWith(".apk", ignoreCase = true))
                         CandidateCategory.INSTALLER
                     else CandidateCategory.OLD_DOWNLOAD,
+                    trashable = false,
                 )
             }
             return out
@@ -115,8 +119,26 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     reason = "ゴミ箱の中",
                     relativePath = item.path,
                     dateExpiresSec = item.dateExpiresSec,
+                    trashable = false,
                 )
             }
+
+        /**
+         * [downloads] without the rows [images] or [videos] already
+         * hold. A photo saved in Download/ is ONE file that MediaStore
+         * lists in two collections under the same id; read twice, it
+         * would be its own duplicate, and its "copy" the only file.
+         * The media row is the one kept: Android moves that one.
+         */
+        fun withoutMediaRows(
+            downloads: List<RawItem>, images: List<RawItem>, videos: List<RawItem>,
+        ): List<RawItem> {
+            if (downloads.isEmpty()) return downloads
+            val mediaIds = HashSet<Long>(images.size + videos.size)
+            for (item in images) mediaIds.add(item.id)
+            for (item in videos) mediaIds.add(item.id)
+            return downloads.filter { it.id !in mediaIds }
+        }
     }
 
     private data class DupKey(val name: String, val size: Long)
@@ -320,7 +342,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, false,
         ) { rows -> emit(ScanProgress(ScanStage.DOWNLOADS, examinedCount = examined + rows)) }
         if (downloadsOutcome.failed) failedRanges += "downloads"
-        val downloads = downloadsOutcome.items
+        val downloads = withoutMediaRows(downloadsOutcome.items, images, videos)
         examined += downloads.size
 
         // The wide scan's extra rows (v0.13): Files-collection rows
@@ -525,6 +547,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
                     durationMs = if (item.isVideo) item.durationMs else 0L,
                     relativePath = item.path,
                     isRecentScreenshot = isRecentShot,
+                    trashable = isImageCollection || item.isVideo,
                 )
                 out += candidate
                 foundBytes += candidate.sizeBytes
@@ -712,7 +735,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) {
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, false, trashedOnly = true,
         )
         if (downloadsOutcome.failed) failedRanges += "downloads"
-        val downloads = downloadsOutcome.items
+        val downloads = withoutMediaRows(downloadsOutcome.items, images, videos)
         val base = trashedCandidates(images, videos, downloads)
         // Trashed non-media files (v0.13): the wide kinds this app
         // itself may have trashed must be restorable from the Freed

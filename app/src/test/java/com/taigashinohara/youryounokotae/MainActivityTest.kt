@@ -810,7 +810,16 @@ class MainActivityTest {
         val cardTexts = allText(root)
         assertTrue(cardTexts.any { it.contains("report.pdf") })
         assertTrue(cardTexts.any { it == "大きな書類です" })
-        assertNotNull(findById(root, MainActivity.ID_CARD_PICK))
+        // Android refuses a trash request that holds a document, so
+        // no pick is offered; the card says so, and the preview leads
+        // to the files app instead of a button that would fail.
+        assertNull(findById(root, MainActivity.ID_CARD_PICK))
+        assertTrue(cardTexts.any { it == activity.getString(R.string.not_movable) })
+        findById(root, MainActivity.ID_CARD_THUMB)!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val preview = ShadowDialog.getLatestDialog()!!.window!!.decorView
+        assertNotNull(findById(preview, MainActivity.ID_OPEN_FILES_BUTTON))
+        assertNull(findButtonWithText(preview, activity.getString(R.string.trash_candidate)))
     }
 
     @Test
@@ -848,7 +857,8 @@ class MainActivityTest {
         assertTrue(cardTexts.any { it.contains("cache.dat") })
         assertTrue(cardTexts.any { it.contains("com.example.gone") })
         assertTrue(cardTexts.any { it.contains("かもしれません") })
-        assertNotNull(findById(root, MainActivity.ID_CARD_PICK))
+        // Not a photo or a video: Android would not move it.
+        assertNull(findById(root, MainActivity.ID_CARD_PICK))
     }
 
     @Test
@@ -1294,13 +1304,10 @@ class MainActivityTest {
         )
         // The first item of the default order is on screen.
         assertTrue(allText(root).any { it.contains("old_1.dat") })
-        // Picking still works at scale: the confirm bar appears.
-        val pick = findById(root, MainActivity.ID_CARD_PICK)
-        assertNotNull(pick)
-        pick!!.performClick()
-        layoutRoot(root)
-        assertNotNull(findById(root, MainActivity.ID_CONFIRM_BUTTON))
-        assertTrue(allText(root).any { it.contains("選んだ 1件を確認へ") })
+        // These files cannot be moved by Android's trash request, so
+        // the list offers no pick and every card says why.
+        assertNull(findById(root, MainActivity.ID_CARD_PICK))
+        assertTrue(allText(root).any { it == activity.getString(R.string.not_movable) })
         // Scrolling advances the window: a short scroll moves the
         // first visible row forward and later items bind in.
         val lm = list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager

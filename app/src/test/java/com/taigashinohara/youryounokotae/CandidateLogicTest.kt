@@ -111,10 +111,11 @@ class CandidateLogicTest {
     // ---- concept v3 stages (A / B; C never becomes a candidate)
 
     @Test
-    fun stageAForInstallerScreenshotAndOldDownload() {
+    fun stageAForInstallerAndScreenshotButNotOldDownload() {
         assertEquals(Tier.A, cand("app.apk", 1, BackupStatus.UNKNOWN, CandidateCategory.INSTALLER).tier)
         assertEquals(Tier.A, cand("s.png", 1, BackupStatus.UNKNOWN, CandidateCategory.SCREENSHOT).tier)
-        assertEquals(Tier.A, cand("old.zip", 1, BackupStatus.UNKNOWN, CandidateCategory.OLD_DOWNLOAD).tier)
+        // Age alone does not tell a contract from a leftover (G3).
+        assertEquals(Tier.B, cand("old.zip", 1, BackupStatus.UNKNOWN, CandidateCategory.OLD_DOWNLOAD).tier)
     }
 
     @Test
@@ -157,7 +158,7 @@ class CandidateLogicTest {
         val targets = CandidateLogic.omakaseTargets(
             listOf(photoConfirmed, videoUnknown, dup, shot, installer, oldDl), emptySet(),
         )
-        assertEquals(listOf("app.apk", "old.zip", "s.png"), targets.map { it.name })
+        assertEquals(listOf("app.apk", "s.png"), targets.map { it.name })
     }
 
     @Test
