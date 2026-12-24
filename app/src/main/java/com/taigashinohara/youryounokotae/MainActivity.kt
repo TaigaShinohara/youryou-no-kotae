@@ -335,6 +335,8 @@ class MainActivity : AppCompatActivity() {
         const val ID_SEE_TRASH = 1057
         const val ID_RESTORE_ALL_BUTTON = 1058
         const val ID_OPEN_STORAGE_SETTINGS = 1059
+        const val ID_OPEN_ITEM = 1060
+        const val ID_PICK_MEDIA = 1061
         /** The most items one restore asks for: the whole list of URIs
          *  travels to the OS in one call, and that has a size limit. */
         const val RESTORE_MAX = 2000
@@ -411,6 +413,9 @@ class MainActivity : AppCompatActivity() {
      *  changed redraws Now, so the range line and the grant path
      *  never describe a state that is no longer true. */
     private var renderedWideAccess: Boolean? = null
+    private var renderedScope: String? = null
+    /** The person is changing which photos the app may see. */
+    private var repickingMedia = false
     private val selected = LinkedHashMap<String, Candidate>()
     private var syncingNav = false
     private var confirmDialog: BottomSheetDialog? = null
@@ -656,8 +661,14 @@ class MainActivity : AppCompatActivity() {
                 keepLastMove()
                 selected.clear()
                 reloadCandidates()
-                showDetail()
-                showSnack("ゴミ箱へ入れました", long = true, undo = lastMove.isNotEmpty())
+                if (CandidateLogic.undecided(allCandidates, keptUris()).isEmpty()) {
+                    // The last one was decided: end where omakase ends,
+                    // with the character and the result on Now.
+                    showNow()
+                } else {
+                    showDetail()
+                    showSnack("ゴミ箱へ入れました", long = true, undo = lastMove.isNotEmpty())
+                }
             }
             REQ_UNTRASH -> {
                 val restored = pendingRestore.map { it.uriString }.toSet()
@@ -745,6 +756,16 @@ class MainActivity : AppCompatActivity() {
                     showNeedsPermission()
                 }
                 return
+            }
+            if (repickingMedia) {
+                repickingMedia = false
+                // The old result was about other photos: say "not
+                // looked yet" rather than show it as this one's.
+                if (grantResults.isNotEmpty() && hasMediaPermission()) {
+                    hasScanned = false
+                    allCandidates = emptyList()
+                    selected.clear()
+                }
             }
             if (hasMediaPermission()) {
                 // A scan that was waiting on this permission starts
@@ -845,14 +866,31 @@ class MainActivity : AppCompatActivity() {
     // ---- permissions / scope --------------------------------------------
 
     private fun neededPermissions(): Array<String> =
-        if (Build.VERSION.SDK_INT >= 33)
-            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        when {
+            Build.VERSION.SDK_INT >= 34 -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            )
+            Build.VERSION.SDK_INT >= 33 ->
+                arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
 
     private fun hasMediaPermission(): Boolean =
         neededPermissions().any {
             checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
         }
+
+    /** Android 14+: only the photos the person picked are visible. The
+     *  all-files grant sees everything, whatever was picked. */
+    private fun seesOnlyPickedMedia(): Boolean {
+        fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        return Build.VERSION.SDK_INT >= 34 && !hasWideAccess() &&
+            granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) &&
+            !granted(Manifest.permission.READ_MEDIA_IMAGES) &&
+            !granted(Manifest.permission.READ_MEDIA_VIDEO)
+    }
 
     /**
      * The opt-in all-files grant (v0.13): true only when the user
@@ -882,10 +920,11 @@ class MainActivity : AppCompatActivity() {
         val wide = hasWideAccess()
         return if (Build.VERSION.SDK_INT >= 33) {
             ScopeLogic.textFor(
-                canSeeImages = granted(Manifest.permission.READ_MEDIA_IMAGES),
-                canSeeVideos = granted(Manifest.permission.READ_MEDIA_VIDEO),
+                canSeeImages = wide || granted(Manifest.permission.READ_MEDIA_IMAGES),
+                canSeeVideos = wide || granted(Manifest.permission.READ_MEDIA_VIDEO),
                 canSeeDownloads = wide,
                 canSeeFiles = wide,
+                onlyPicked = seesOnlyPickedMedia(),
             )
         } else {
             val legacy = granted(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -1163,7 +1202,8 @@ class MainActivity : AppCompatActivity() {
             if (navBar.selectedItemId == ID_NAV_FREED) showFreed()
         }
         val wideNow = hasWideAccess()
-        if (renderedWideAccess != null && renderedWideAccess != wideNow &&
+        if (renderedWideAccess != null &&
+            (renderedWideAccess != wideNow || renderedScope != scopeText()) &&
             ::navBar.isInitialized && navBar.selectedItemId == ID_NAV_NOW && !scanning
         ) {
             showNow()
@@ -2073,7 +2113,10 @@ class MainActivity : AppCompatActivity() {
         navBar.visibility = View.VISIBLE
         syncNav(ID_NAV_NOW)
         val fs = readDataStatFs()
-        val totalBytes = if (hasScanned) allCandidates.sumOf { it.sizeBytes } else 0L
+        // The luggage is what is left to decide: keeping something is a
+        // decision too, and it lightens the character like letting go.
+        val undecided = CandidateLogic.undecided(allCandidates, keptUris())
+        val totalBytes = undecided.sumOf { it.sizeBytes }
         // M2: before the first scan nothing has been seen, so the
         // character must not show the 「すっきり」 face that an empty
         // candidate list would give. NORMAL is the neutral face the
@@ -2084,7 +2127,9 @@ class MainActivity : AppCompatActivity() {
             CharacterMood.NORMAL
         }
         val line = if (hasScanned) {
-            CharacterLogic.lineFor(mood, allCandidates.isNotEmpty())
+            CharacterLogic.lineFor(
+                mood, allCandidates.isNotEmpty(), undecided.isNotEmpty(), seesOnlyPickedMedia(),
+            )
         } else {
             "まだ見ていないよ"
         }
@@ -2115,6 +2160,16 @@ class MainActivity : AppCompatActivity() {
         // always visible). A second identical path on this screen
         // was a duplicate display (MINIMAL_AUDIT_v2, noise #1).
         col.addView(scopeNote())
+        renderedScope = scopeText()
+        if (seesOnlyPickedMedia()) {
+            col.addView(linkButton(getString(R.string.pick_media)).apply {
+                id = ID_PICK_MEDIA
+                setOnClickListener {
+                    repickingMedia = true
+                    requestMediaPermission()
+                }
+            }, wrapWrap())
+        }
         // The wide-scan grant path (v0.13): present only while the
         // grant is missing — the one moment it is needed. Once
         // granted, this block is gone and the range line above
@@ -3340,7 +3395,8 @@ class MainActivity : AppCompatActivity() {
         // display, removed in MINIMAL_AUDIT_v2 (noise #2).
         val safe = CandidateLogic.safe(items)
         val risky = CandidateLogic.risky(items)
-        if (items.size > 1) for (c in safe) col.addView(bodyText("・${c.name}　${CandidateLogic.formatSize(c.sizeBytes)}"))
+        // Names like IMG_1234.jpg say nothing: every item has its picture.
+        if (items.size > 1 && safe.isNotEmpty()) col.addView(itemList(safe))
 
         var warningCheck: MaterialCheckBox? = null
         var excludeRisky = false
@@ -3361,14 +3417,7 @@ class MainActivity : AppCompatActivity() {
                 styledText("バックアップなし／不明", R.style.TextAppearance_Youryou_TitleMedium)
                     .apply { setTextColor(ink) }
             )
-            if (items.size > 1) for (c in risky) {
-                frame.addView(
-                    styledText(
-                        "・${c.name}　${CandidateLogic.formatSize(c.sizeBytes)}",
-                        R.style.TextAppearance_Youryou_BodyMedium,
-                    ).apply { setTextColor(ink) }
-                )
-            }
+            if (items.size > 1) frame.addView(itemList(risky))
             warningCheck = MaterialCheckBox(this).apply {
                 text = "30日を過ぎると戻せません。それでも入れます"
                 setTextAppearance(R.style.TextAppearance_Youryou_BodyLarge)
@@ -3451,6 +3500,16 @@ class MainActivity : AppCompatActivity() {
         return ScrollView(this).apply { addView(col) }
     }
 
+    /** Every item as picture, name and size, in a window that scrolls. */
+    private fun itemList(items: List<Candidate>): RecyclerView = RecyclerView(this).apply {
+        layoutManager = LinearLayoutManager(this@MainActivity)
+        adapter = OmakaseAdapter(this@MainActivity, CandidateLogic.omakaseRows(items), thumbnailLoader)
+        isNestedScrollingEnabled = true
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(OmakaseAdapter.listHeightDp(items.size)),
+        )
+    }
+
     private fun showConfirmSheet() {
         presentConfirmSheet(selected.values.toList())
     }
@@ -3520,6 +3579,7 @@ class MainActivity : AppCompatActivity() {
             col.addView(noteText("長さ $duration"))
         }
         col.addView(noteText(c.reason))
+        openItemButton(c)?.let { col.addView(it, wrapWrap()) }
         // One filled action, the others step down. The original of a
         // verified set is not offered for the trash.
         if (!c.trashable) {
@@ -3556,6 +3616,35 @@ class MainActivity : AppCompatActivity() {
         }
         col.addView(keep, matchWrap())
         return ScrollView(this).apply { addView(col) }
+    }
+
+    /** A still or a file name is not enough to decide on: open the item
+     *  in the device's own app. Photos are already shown whole above,
+     *  and opening an installer would start an installation. */
+    private fun openItemButton(c: Candidate): View? {
+        val uri = Uri.parse(c.uriString)
+        val type = try { contentResolver.getType(uri) } catch (e: Exception) { null }
+        val video = type?.startsWith("video/") ?: (c.durationMs > 0L)
+        if (!video && (type == null || type.startsWith("image/") ||
+                type == "application/vnd.android.package-archive" ||
+                c.name.endsWith(".apk", ignoreCase = true))
+        ) return null
+        val button = linkButton(getString(if (video) R.string.play_video else R.string.open_item))
+        button.id = ID_OPEN_ITEM
+        button.setOnClickListener {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, type ?: "video/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                )
+            } catch (e: Exception) {
+                // Said on the button: a Snackbar would sit behind the sheet.
+                button.text = getString(R.string.open_item_failed)
+                button.isEnabled = false
+            }
+        }
+        return button
     }
 
     /** The way on for a file this app cannot move: its folder in the

@@ -124,6 +124,10 @@
     <string name="not_movable_why">写真と動画のほかは、Android の決まりで、このアプリからゴミ箱へ移せません。ファイルアプリで確かめられます。</string>
     <string name="not_restorable">このアプリからは復元できません</string>
     <string name="open_files_app">ファイルアプリで開く</string>
+    <string name="play_video">再生する</string>
+    <string name="open_item">開いて確かめる</string>
+    <string name="open_item_failed">開けるアプリがありません</string>
+    <string name="pick_media">見せる写真を変える</string>
     <string name="files_app_failed">ファイルアプリを開けませんでした</string>
     <string name="escape_action">SSDにコピーして残す</string>
 </resources>

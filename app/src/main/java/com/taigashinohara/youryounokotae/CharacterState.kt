@@ -51,9 +51,19 @@ object CharacterLogic {
     }
 
     /** The single line shown under the character. Short, calm, and
-     *  never a number, a gauge, or a warning (concept v3). */
-    fun lineFor(mood: CharacterMood, hasCandidates: Boolean): String = when {
+     *  never a number, a gauge, or a warning (concept v3).
+     *  [hasUndecided] is false once everything found was kept or let
+     *  go; [partialAccess] when only picked photos were visible, so
+     *  "nothing" is said of those and not of the whole device. */
+    fun lineFor(
+        mood: CharacterMood,
+        hasCandidates: Boolean,
+        hasUndecided: Boolean = hasCandidates,
+        partialAccess: Boolean = false,
+    ): String = when {
+        !hasCandidates && partialAccess -> "選んだ中には、何もない"
         !hasCandidates -> "何もない。落ち着く"
+        !hasUndecided -> "ぜんぶ、決め終わった"
         mood == CharacterMood.HEAVY -> "荷物が、たまっている"
         mood == CharacterMood.NORMAL -> "少し、身軽にできそう"
         else -> "すっきり、落ち着いている"
